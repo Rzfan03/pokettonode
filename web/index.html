@@ -352,6 +352,17 @@
         </div>
         <pre class="log log--wide" id="act-log" aria-live="polite">Select a job to read its output.</pre>
       </article>
+
+      <article class="card">
+        <header class="card__head">
+          <h2>Logs</h2>
+          <div class="segmented" role="group" aria-label="Log source">
+            <button type="button" data-log="server" aria-selected="true">Server</button>
+            <button type="button" data-log="sshd" aria-selected="false">SSH</button>
+          </div>
+        </header>
+        <pre class="log log--wide" id="log-view" aria-live="polite">Loading logs…</pre>
+      </article>
     </section>
 
     <!-- console -->
