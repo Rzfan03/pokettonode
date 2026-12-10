@@ -1572,7 +1572,14 @@ async function loadConfig() {
     ["Theme", `${resolvedMode()} · ${settings.accent}`],
     ["Background", settings.bgSource === "custom" && settings.bgMime ? (settings.bgName || "custom media") : "default"],
   ]);
+
+  try {
+    const info = await api("/api/auth-info");
+    $("#cfg-account-row").hidden = info.mode === "password";
+  } catch { /* account row stays hidden */ }
 }
+
+$("#cfg-create-account")?.addEventListener("click", () => { location.href = "/setup.html"; });
 
 /* ---------------------------------------------------------------- console */
 
