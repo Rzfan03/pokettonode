@@ -154,6 +154,11 @@ the token like a password.
 
 - **Local by default.** The server binds to `127.0.0.1`. Binding anywhere
   else requires a token, and browsers are sent to a login page first.
+- **Accounts first.** The first visit to a fresh server walks you through
+  creating a username/password account (PBKDF2-hashed in
+  `~/.local/state/pokettonode/users.json`). Afterwards you sign in with it;
+  the token remains as an API credential and a recovery fallback, and
+  `python3 node.py --create-user NAME` manages accounts from Termux.
 - **Sessions, not master tokens.** Signing in (or opening `?token=...` once)
   issues a random session cookie (7 days, HttpOnly, `Secure` under HTTPS).
   The master token itself is never stored in a cookie. Comparisons are
@@ -176,7 +181,8 @@ setup on your own network is one command:
 ```
 
 That binds `0.0.0.0`, reuses or generates a random token in `.token`
-(mode 600, printed once), and generates a self-signed certificate under
+(mode 600, printed once) as a fallback credential, and generates a
+self-signed certificate under
 `~/.local/state/pokettonode/tls/`. Expect one browser warning for the
 self-signed cert — it encrypts the traffic but does not prove identity.
 
