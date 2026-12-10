@@ -34,8 +34,10 @@ shown empty, not guessed.
   power: battery readings when available plus a wake-lock toggle.
 - **Services** — runit services (`sv`) with start/stop/restart controls, and
   a read-only view of scheduled (cron) jobs when cronie is installed.
-- **Store** — search, install, and remove Termux packages (`pkg`), with a job
-  log you can follow on the Activity page.
+- **Store** — search, install, and remove Termux packages (`pkg`), plus AI
+  coding agents from outside the repo installed through their official
+  channels (npm, pip, or their installer script): OpenCode, Claude Code,
+  Codex, Gemini CLI, Goose, and Aider. Jobs are logged on Activity.
 - **Activity** — this session's install/remove jobs and their output, plus
   a tail viewer for the server and SSH logs.
 - **Console** — a real login shell (bash/zsh/fish/sh) in the browser via
@@ -159,7 +161,8 @@ the token like a password.
   `~/.local/state/pokettonode/users.json`). Afterwards you sign in with it;
   the token remains as an API credential and a recovery fallback, and
   `python3 node.py --create-user NAME` manages accounts from Termux.
-- **Sessions, not master tokens.** Signing in (or opening `?token=...` once)
+- **Sessions, not master tokens.** Signing out (Configuration → Sign out)
+  invalidates the session server-side. Signing in (or opening `?token=...` once)
   issues a random session cookie (7 days, HttpOnly, `Secure` under HTTPS).
   The master token itself is never stored in a cookie. Comparisons are
   constant-time, and 5 wrong attempts from one IP lock logins for 60 seconds.
