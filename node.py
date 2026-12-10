@@ -458,6 +458,27 @@ def _run_job(job: dict) -> None:
     _INSTALLED_CACHE["at"] = 0.0
 
 
+LOG_FILES = {
+    "server": os.path.join(os.path.dirname(os.path.abspath(__file__)), "server.log"),
+    "sshd": os.path.join(PREFIX, "var", "log", "sv", "sshd", "current"),
+}
+
+
+def read_log(name: str, limit: int = 200) -> dict:
+    path = LOG_FILES.get(name)
+    if path is None:
+        raise ValueError("unknown log")
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as fh:
+            if size > 262144:
+                fh.seek(size - 262144)
+            text = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return {"file": name, "available": False, "lines": []}
+    return {"file": name, "available": True, "lines": text.splitlines()[-limit:]}
+
+
 def jobs_snapshot() -> list[dict]:
     with JOBS_LOCK:
         return list(JOBS)
@@ -867,6 +888,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"packages": installed_packages(), "installed": True})
             else:
                 self._json({"packages": _mark_installed(search_packages(q)), "installed": False})
+        elif path == "/api/logs":
+            name = (query.get("file") or ["server"])[0]
+            try:
+                self._json(read_log(name))
+            except ValueError as exc:
+                self._error(str(exc))
         elif path == "/api/jobs":
             self._json({"jobs": jobs_snapshot()})
         elif path.startswith("/api/jobs/"):
