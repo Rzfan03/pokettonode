@@ -5,6 +5,8 @@
 #   HOST=0.0.0.0 TOKEN=secret ./setup.sh        # reachable from LAN (token required)
 #   ./setup.sh --no-start                       # only check/install Python
 #   ./setup.sh --stop                           # stop the running server
+#   ./setup.sh --boot                           # Termux:Boot auto-start on boot (bakes HOST/PORT/TOKEN)
+#   ./setup.sh --unboot                         # remove the boot script
 set -eu
 
 cd "$(dirname "$0")"
@@ -14,10 +16,22 @@ TOKEN="${TOKEN:-}"
 PID_FILE="server.pid"
 LOG_FILE="server.log"
 START=1
+BOOT=0
 
 for arg in "$@"; do
   case "$arg" in
     --no-start) START=0 ;;
+    --boot) BOOT=1 ;;
+    --unboot)
+      boot_file="$HOME/.termux/boot/pokettonode"
+      if [ -f "$boot_file" ]; then
+        rm -f "$boot_file"
+        echo "removed $boot_file"
+      else
+        echo "no boot script installed"
+      fi
+      exit 0
+      ;;
     --stop)
       if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
         kill "$(cat "$PID_FILE")"
@@ -28,7 +42,7 @@ for arg in "$@"; do
       exit 0
       ;;
     --help|-h)
-      sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -69,6 +83,34 @@ if command -v pkg >/dev/null 2>&1; then
   for tool in pkg; do
     command -v "$tool" >/dev/null 2>&1 || pkg install -y "$tool"
   done
+fi
+
+# --- Termux:Boot auto-start ---------------------------------------------------
+if [ "$BOOT" = 1 ]; then
+  if command -v pkg >/dev/null 2>&1 || [ -d "${PREFIX:-/nonexistent}/bin" ]; then
+    mkdir -p "$HOME/.termux/boot"
+    BOOT_HOST="$HOST" BOOT_PORT="$PORT" BOOT_TOKEN="$TOKEN" BOOT_DIR="$PWD" \
+    BOOT_PY="$(command -v python3)" BOOT_BASH="$(command -v bash || echo /data/data/com.termux/files/usr/bin/bash)" \
+    BOOT_OUT="$HOME/.termux/boot/pokettonode" python3 -c '
+import os, shlex
+e = os.environ
+args = "--host " + shlex.quote(e["BOOT_HOST"]) + " --port " + shlex.quote(e["BOOT_PORT"])
+if e["BOOT_TOKEN"]:
+    args += " --token " + shlex.quote(e["BOOT_TOKEN"])
+lines = [
+    "#!" + e["BOOT_BASH"],
+    "# pokettonode auto-start (installed by setup.sh --boot)",
+    "cd " + shlex.quote(e["BOOT_DIR"]) + " || exit 1",
+    "setsid " + shlex.quote(e["BOOT_PY"]) + " node.py " + args + " > server.log 2>&1 < /dev/null &",
+    "echo $! > server.pid",
+]
+open(e["BOOT_OUT"], "w").write("\n".join(lines) + "\n")
+'
+    chmod +x "$HOME/.termux/boot/pokettonode"
+    echo "boot: installed $HOME/.termux/boot/pokettonode (needs the Termux:Boot app)"
+  else
+    echo "boot: skipped (Termux:Boot is Termux-only; on Linux use systemd or cron)"
+  fi
 fi
 
 [ "$START" = 1 ] || { echo "ready. start anytime with: python3 node.py --port $PORT"; exit 0; }
