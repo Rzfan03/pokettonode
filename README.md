@@ -117,6 +117,33 @@ ssh -L 8099:127.0.0.1:8099 <user>@<phone-ip>
 > query string on first login and then stored as an HttpOnly cookie, but the
 > traffic itself is still unencrypted without HTTPS / a reverse proxy.
 
+### Installation methods for external apps
+
+Some tools do not live in the Termux repository. PokettoNode installs them
+through their official channels — the same commands you can run yourself in
+Termux (the Store page runs these for you as tracked jobs):
+
+```bash
+# OpenCode — official installer script
+curl -fsSL https://opencode.ai/v2/install | bash
+
+# ...or via npm instead
+npm install -g opencode-ai
+
+# Other terminal AI agents via npm
+npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli
+
+# Aider via pip
+pip install aider-chat
+
+# Goose — official installer script
+curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash
+```
+
+npm needs `nodejs-lts` and pip needs `python` (both one tap away in the
+Store). Only run an installer script you trust — read it first with
+`curl -fsSL <url>` if you are unsure.
+
 ## Usage
 
 - **Navigation**: Overview, System, Services, Store, Activity, and Console are
