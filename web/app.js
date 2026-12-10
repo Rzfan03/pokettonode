@@ -835,7 +835,7 @@ function route() {
     every(loadOverview, settings.refresh);
     every(loadPower, 5000);
   }
-  if (state.route === "services") every(loadServices, 3000);
+  if (state.route === "services") every(() => { loadServices(); loadCron(); }, 3000);
   if (state.route === "store") loadStore();
   if (state.route === "activity") every(() => { loadJobs(); loadLogs(); }, 3000);
   if (state.route === "console") consoleOpen();
@@ -1487,6 +1487,20 @@ $("#files-list").addEventListener("click", (event) => {
   const btn = event.target.closest("[data-path]");
   if (btn) loadFiles(btn.dataset.path);
 });
+
+async function loadCron() {
+  const el = $("#cron-view");
+  if (!el) return;
+  let data;
+  try { data = await api("/api/cron"); } catch { return; }
+  if (!data.installed) {
+    $("#cron-meta").textContent = "not installed";
+    el.textContent = data.hint || "cronie is not installed.";
+    return;
+  }
+  $("#cron-meta").textContent = data.running ? "crond running" : "crond not running";
+  el.textContent = data.lines.length ? data.lines.join("\n") : "No crontab for this user yet. Create one in the Console with: crontab -e";
+}
 
 async function loadLogs() {
   const el = $("#log-view");
