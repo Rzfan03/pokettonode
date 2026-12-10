@@ -1319,16 +1319,17 @@ async function loadStore() {
     return;
   }
 
+  const methodLabel = { npm: "npm", pip: "pip", script: "install script" };
   $("#store-list").innerHTML = packages.map((pkg) => `
     <li class="pkg">
       <div class="pkg__main">
-        <div class="pkg__name">${esc(pkg.name)}${pkg.version ? ` <span class="pkg__version">${esc(pkg.version)}</span>` : ""}</div>
+        <div class="pkg__name">${esc(pkg.label || pkg.name)}${pkg.version ? ` <span class="pkg__version">${esc(pkg.version)}</span>` : ""}${pkg.external ? ` <span class="tag">${esc(methodLabel[pkg.method] || pkg.method)}</span>` : ""}</div>
         <div class="pkg__desc">${esc(pkg.description || (pkg.installed ? "installed" : "in the Termux repository"))}</div>
       </div>
       <div class="pkg__side">
         ${pkg.installed
-          ? `<span class="tag">installed</span><button class="btn btn--text" type="button" data-remove="${esc(pkg.name)}">Remove</button>`
-          : `<button class="btn btn--tonal btn--sm" type="button" data-install="${esc(pkg.name)}">Install</button>`}
+          ? `<span class="tag">installed</span><button class="btn btn--text" type="button" ${pkg.external ? `data-remove-ext="${esc(pkg.name)}"` : `data-remove="${esc(pkg.name)}"`}>Remove</button>`
+          : `<button class="btn btn--tonal btn--sm" type="button" ${pkg.external ? `data-install-ext="${esc(pkg.name)}"` : `data-install="${esc(pkg.name)}"`}>Install</button>`}
       </div>
     </li>`).join("");
 }
@@ -1357,12 +1358,17 @@ async function followJob(id) {
 }
 
 $("#store-list").addEventListener("click", async (event) => {
-  const install = event.target.closest("button[data-install]");
-  const remove = event.target.closest("button[data-remove]");
+  const extInstall = event.target.closest("button[data-install-ext]");
+  const extRemove = event.target.closest("button[data-remove-ext]");
+  const external = Boolean(extInstall || extRemove);
+  const install = extInstall || event.target.closest("button[data-install]");
+  const remove = extRemove || event.target.closest("button[data-remove]");
   const button = install || remove;
   if (!button || button.disabled) return;
 
-  const name = install ? install.dataset.install : remove.dataset.remove;
+  const name = external
+    ? (extInstall ? extInstall.dataset.installExt : extRemove.dataset.removeExt)
+    : (install ? install.dataset.install : remove.dataset.remove);
   const action = install ? "install" : "remove";
   if (remove && settings.confirmRemove === "on" && !confirm(`Remove ${name} from this device?`)) return;
   const label = install ? "Installing…" : "Removing…";
@@ -1373,7 +1379,7 @@ $("#store-list").addEventListener("click", async (event) => {
   try {
     const { job } = await api("/api/store", {
       method: "POST",
-      body: JSON.stringify({ package: name, action }),
+      body: JSON.stringify({ package: name, action, ...(external ? { source: "external" } : {}) }),
     });
     state.job = job;
     renderJob(job);
