@@ -1334,6 +1334,14 @@ button.files__name:hover { text-decoration: underline; }
   font-size: var(--fs-cell);
 }
 .login-btn { width: 100%; border-radius: 6px; }
+.login-mode { align-self: center; }
+.account-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 16px;
+}
 .login-host {
   margin: 0;
   text-align: center;
