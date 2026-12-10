@@ -1581,11 +1581,21 @@ async function loadConfig() {
 
   try {
     const info = await api("/api/auth-info");
-    $("#cfg-account-row").hidden = info.mode === "password";
+    const createBtn = $("#cfg-create-account");
+    const signOutBtn = $("#cfg-signout");
+    createBtn.hidden = info.mode === "password";
+    signOutBtn.hidden = !(info.mode === "password" || info.tokenFallback);
+    $("#cfg-account-note").hidden = createBtn.hidden;
+    $("#cfg-account-row").hidden = createBtn.hidden && signOutBtn.hidden;
   } catch { /* account row stays hidden */ }
 }
 
 $("#cfg-create-account")?.addEventListener("click", () => { location.href = "/setup.html"; });
+
+$("#cfg-signout")?.addEventListener("click", async () => {
+  try { await fetch("/api/logout", { method: "POST" }); } catch { /* go to the gate either way */ }
+  location.href = "/login.html";
+});
 
 /* ---------------------------------------------------------------- console */
 
