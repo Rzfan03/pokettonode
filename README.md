@@ -24,12 +24,6 @@ shown empty, not guessed.
 
 ![Overview on desktop](docs/screenshots/overview-desktop.png)
 
-![Overview on mobile](docs/screenshots/overview-mobile.png)
-
-The multi-tab console, in the same UI:
-
-![Console on desktop](docs/screenshots/console-desktop.png)
-
 ## Features
 
 - **Overview** — clock, CPU/RAM rings, storage, network traffic, and a grid of
