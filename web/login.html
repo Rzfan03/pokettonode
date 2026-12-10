@@ -13,15 +13,20 @@
 <div class="login-wrap">
 <main class="card login-card">
   <h1>PokettoNode</h1>
-  <p class="card__note">Sign in with the server token</p>
+  <p class="card__note" id="login-note">Sign in to this server</p>
   <form id="login-form">
+    <label class="field login-field" id="login-username-row" hidden>
+      <i class="fa-solid fa-user" aria-hidden="true"></i>
+      <input id="login-username" type="text" autocomplete="username" placeholder="Username" aria-label="Username">
+    </label>
     <label class="field login-field">
       <i class="fa-solid fa-lock" aria-hidden="true"></i>
-      <input id="login-token" type="password" autocomplete="current-password" placeholder="Server token" required aria-label="Server token" autofocus>
-      <button class="login-eye" type="button" id="login-eye" aria-label="Show token" aria-pressed="false"><i class="fa-solid fa-eye" aria-hidden="true"></i></button>
+      <input id="login-password" type="password" autocomplete="current-password" placeholder="Password" required aria-label="Password" autofocus>
+      <button class="login-eye" type="button" id="login-eye" aria-label="Show password" aria-pressed="false"><i class="fa-solid fa-eye" aria-hidden="true"></i></button>
     </label>
-    <p class="login-error" id="login-error" role="alert" hidden>Wrong token. Try again.</p>
+    <p class="login-error" id="login-error" role="alert" hidden>Wrong username or password. Try again.</p>
     <button class="btn btn--filled login-btn" type="submit">Sign in</button>
+    <button class="btn btn--text login-mode" type="button" id="login-mode-toggle" hidden>Sign in with token instead</button>
   </form>
 </main>
 <p class="login-host" id="login-host">this device</p>
