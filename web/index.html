@@ -648,6 +648,32 @@
                 <ul class="widgets" id="cfg-widgets"></ul>
               </div>
 
+              <div class="setting setting--stack">
+                <div class="setting__text">
+                  <span class="setting__name">Your shortcuts</span>
+                  <span class="setting__hint">Links shown as tiles on the overview grid, after the installed apps</span>
+                </div>
+                <ul class="widgets custom-list" id="cfg-custom"></ul>
+                <form class="custom-form" id="cfg-custom-form">
+                  <label class="field">
+                    <i class="fa-solid fa-link" aria-hidden="true"></i>
+                    <input id="cfg-custom-url" type="url" placeholder="https://example.com" required aria-label="Shortcut URL">
+                  </label>
+                  <label class="field">
+                    <input id="cfg-custom-label" type="text" maxlength="40" placeholder="Label" required aria-label="Shortcut label">
+                  </label>
+                  <div class="segmented" role="group" aria-label="Shortcut icon">
+                    <button type="button" data-custom-icon="fa-solid fa-link" aria-selected="true" aria-label="Link icon"><i class="fa-solid fa-link" aria-hidden="true"></i></button>
+                    <button type="button" data-custom-icon="fa-solid fa-globe" aria-selected="false" aria-label="Globe icon"><i class="fa-solid fa-globe" aria-hidden="true"></i></button>
+                    <button type="button" data-custom-icon="fa-solid fa-terminal" aria-selected="false" aria-label="Terminal icon"><i class="fa-solid fa-terminal" aria-hidden="true"></i></button>
+                    <button type="button" data-custom-icon="fa-solid fa-folder-open" aria-selected="false" aria-label="Folder icon"><i class="fa-solid fa-folder-open" aria-hidden="true"></i></button>
+                    <button type="button" data-custom-icon="fa-solid fa-server" aria-selected="false" aria-label="Server icon"><i class="fa-solid fa-server" aria-hidden="true"></i></button>
+                    <button type="button" data-custom-icon="fa-solid fa-chart-line" aria-selected="false" aria-label="Chart icon"><i class="fa-solid fa-chart-line" aria-hidden="true"></i></button>
+                  </div>
+                  <button class="btn btn--tonal btn--sm" type="submit">Add</button>
+                </form>
+              </div>
+
               <div class="setting" data-group data-setting="appCols">
                 <div class="setting__text">
                   <span class="setting__name">Application columns</span>
