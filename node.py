@@ -21,6 +21,7 @@ import pty
 import re
 import resource
 import secrets
+import shlex
 import select
 import shutil
 import signal
@@ -58,6 +59,61 @@ FEATURED = [
     ("jq", "JSON processor for shell pipelines"),
     ("openssh", "SSH client and server"),
 ]
+
+
+# AI coding agents and similar tools that live outside the Termux repo.
+# Installs run their official channels (npm / pip / installer script).
+EXTERNAL_APPS = [
+    {"id": "opencode", "name": "OpenCode", "description": "AI coding agent in your terminal", "method": "npm", "spec": "opencode-ai", "detect": "opencode", "url": "https://opencode.ai"},
+    {"id": "claude-code", "name": "Claude Code", "description": "Anthropic's terminal coding agent", "method": "npm", "spec": "@anthropic-ai/claude-code", "detect": "claude", "url": "https://claude.com/product/claude-code"},
+    {"id": "codex", "name": "Codex", "description": "OpenAI's terminal coding agent", "method": "npm", "spec": "@openai/codex", "detect": "codex", "url": "https://developers.openai.com/codex"},
+    {"id": "gemini-cli", "name": "Gemini CLI", "description": "Google's terminal AI assistant", "method": "npm", "spec": "@google/gemini-cli", "detect": "gemini", "url": "https://geminicli.com"},
+    {"id": "goose", "name": "Goose", "description": "Block's open-source AI agent", "method": "script", "spec": "https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh", "detect": "goose", "binary": "~/.local/bin/goose", "url": "https://goose-docs.ai"},
+    {"id": "aider", "name": "Aider", "description": "AI pair programming in your terminal", "method": "pip", "spec": "aider-chat", "detect": "aider", "url": "https://aider.chat"},
+]
+
+
+def external_catalog() -> list[dict]:
+    return [
+        {
+            "name": a["id"],
+            "label": a["name"],
+            "description": a["description"],
+            "external": True,
+            "method": a["method"],
+            "url": a["url"],
+        }
+        for a in EXTERNAL_APPS
+    ]
+
+
+def external_entry(entry_id: str) -> dict | None:
+    return next((a for a in EXTERNAL_APPS if a["id"] == entry_id), None)
+
+
+def external_installed(entry_id: str) -> bool:
+    entry = external_entry(entry_id)
+    if entry is None:
+        return False
+    if shutil.which(entry["detect"]):
+        return True
+    for cand in (
+        os.path.join(HOME, ".local", "bin", entry["detect"]),
+        os.path.join(PREFIX, "bin", entry["detect"]),
+    ):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return True
+    return False
+
+
+def external_command(entry: dict, action: str) -> list[str]:
+    if entry["method"] == "npm":
+        return ["npm", action, "-g", entry["spec"]] if action == "install" else ["npm", "uninstall", "-g", entry["spec"]]
+    if entry["method"] == "pip":
+        return ["pip", action, entry["spec"]] if action == "install" else ["pip", "uninstall", "-y", entry["spec"]]
+    if action == "install":
+        return ["bash", "-c", f"curl -fsSL {shlex.quote(entry['spec'])} | bash"]
+    return ["rm", "-f", os.path.expanduser(entry.get("binary", f"~/.local/bin/{entry['detect']}"))]
 
 
 # --- system readers ---
@@ -382,7 +438,10 @@ def installed_packages() -> list[dict]:
 def _mark_installed(rows: list[dict]) -> list[dict]:
     names = installed_names()
     for row in rows:
-        row["installed"] = row["name"] in names
+        if row.get("external"):
+            row["installed"] = external_installed(row["name"])
+        else:
+            row["installed"] = row["name"] in names
     return rows
 
 
@@ -406,7 +465,7 @@ def search_packages(query: str) -> list[dict]:
         result = [
             {"name": name, "description": described.get(name, desc), "featured": True}
             for name, desc in FEATURED
-        ]
+        ] + external_catalog()
         _SEARCH_CACHE[query] = (time.time(), result)
         return result
 
@@ -422,17 +481,29 @@ def search_packages(query: str) -> list[dict]:
         rows.append({"name": name, "description": description.strip()})
         if len(rows) >= 40:
             break
+    needle = query.lower()
+    matches = [r for r in external_catalog() if needle in r["name"] or needle in r["label"].lower()]
+    rows = matches + rows
     _SEARCH_CACHE[query] = (time.time(), rows)
     return rows
 
 
-def start_job(kind: str, package: str) -> dict:
-    if not PKG_NAME.match(package):
-        raise ValueError("invalid package name")
+def start_job(kind: str, package: str, source: str = "termux") -> dict:
+    if source == "external":
+        entry = external_entry(package)
+        if entry is None:
+            raise ValueError("unknown external package")
+        label, target, channel = entry["name"], entry["id"], entry["method"]
+    else:
+        if not PKG_NAME.match(package):
+            raise ValueError("invalid package name")
+        label, target, channel = package, package, "termux"
     job = {
         "id": f"{int(time.time() * 1000)}",
         "kind": kind,
-        "package": package,
+        "package": label,
+        "target": target,
+        "source": channel,
         "status": "running",
         "started_at": int(time.time()),
         "finished_at": None,
@@ -446,10 +517,26 @@ def start_job(kind: str, package: str) -> dict:
 
 def _run_job(job: dict) -> None:
     verb = "install" if job["kind"] == "install" else "uninstall"
-    env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
+    if job.get("source", "termux") == "termux":
+        argv = ["pkg", verb, "-y", job["target"]]
+    else:
+        entry = external_entry(job["target"])
+        if entry is None:
+            job["log"].append("unknown external package")
+            job["status"] = "failed"
+            job["finished_at"] = int(time.time())
+            return
+        argv = external_command(entry, job["kind"])
+    job["log"].append("$ " + " ".join(argv))
+    local_bin = os.path.join(HOME, ".local", "bin")
+    env = {
+        **os.environ,
+        "DEBIAN_FRONTEND": "noninteractive",
+        "PATH": os.environ.get("PATH", "") + os.pathsep + local_bin,
+    }
     try:
         proc = subprocess.Popen(
-            ["pkg", verb, "-y", job["package"]],
+            argv,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -1280,7 +1367,8 @@ class Handler(BaseHTTPRequestHandler):
                 if action not in {"install", "remove"}:
                     self._error("unknown action")
                     return
-                job = start_job("install" if action == "install" else "remove", package)
+                source = "external" if str(body.get("source", "")) == "external" else "termux"
+                job = start_job("install" if action == "install" else "remove", package, source)
                 self._json({"job": job}, 202)
             else:
                 self._error("unknown endpoint", 404)
