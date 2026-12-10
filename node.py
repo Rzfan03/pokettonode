@@ -1174,6 +1174,49 @@ class Handler(BaseHTTPRequestHandler):
             self._error(str(exc))
 
 
+class Server(ThreadingHTTPServer):
+    """Accepts TLS and plain HTTP on one port; plain HTTP is redirected to HTTPS."""
+
+    tls_context: ssl.SSLContext | None = None
+
+    def get_request(self):
+        while True:
+            sock, addr = self.socket.accept()
+            if self.tls_context is None:
+                return sock, addr
+            try:
+                sock.settimeout(5)
+                first = sock.recv(1, socket.MSG_PEEK)
+            except OSError:
+                sock.close()
+                continue
+            if first == b"\x16":  # TLS ClientHello
+                try:
+                    wrapped = self.tls_context.wrap_socket(sock, server_side=True)
+                except OSError:
+                    sock.close()
+                    continue
+                wrapped.settimeout(None)
+                return wrapped, addr
+            # Plain HTTP(S) request line to an HTTPS port: redirect, do not drop.
+            try:
+                peek = sock.recv(4096, socket.MSG_PEEK).decode("iso-8859-1", "replace")
+                lines = peek.split("\r\n")
+                parts = lines[0].split(" ") if lines else []
+                target = parts[1] if len(parts) > 1 else "/"
+                if "://" in target:
+                    target = "/" + target.split("/", 3)[3] if target.count("/") == 3 else "/"
+                host = next(
+                    (line.split(":", 1)[1].strip() for line in lines[1:] if line.lower().startswith("host:")),
+                    f"127.0.0.1:{self.server_address[1]}",
+                )
+                reply = f"HTTP/1.1 302 Found\r\nLocation: https://{host}{target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                sock.sendall(reply.encode())
+            except OSError:
+                pass
+            sock.close()
+
+
 COLLECTOR: Collector | None = None
 
 
@@ -1199,11 +1242,11 @@ def main() -> None:
     time.sleep(0.4)  # let the first sample land before serving
 
     Handler.token = args.token
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    server = Server((args.host, args.port), Handler)
     if args.tls_cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(args.tls_cert, args.tls_key)
-        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server.tls_context = context
     scheme = "https" if args.tls_cert else "http"
     print(f"pokettonode on {scheme}://{args.host}:{args.port}", flush=True)
     try:
