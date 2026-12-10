@@ -1289,24 +1289,59 @@ button.files__name:hover { text-decoration: underline; }
 /* --------------------------------------------------------------- login */
 
 .login-body {
+  color-scheme: dark;
   display: grid;
   place-items: center;
   min-height: 100vh;
   min-height: 100dvh;
   padding: 20px;
 }
-.login-card { width: min(100%, 360px); }
+.login-wrap {
+  width: min(100%, 360px);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+/* one radius for the whole gate: rounded-md */
+.login-card { border-radius: 6px; }
 .login-card h1 {
   margin: 0;
   font-size: var(--fs-title);
   line-height: 36px;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: -.02em;
 }
 .login-card form { display: flex; flex-direction: column; gap: 12px; }
-.login-field { max-width: none; flex: none; width: 100%; }
-.login-error { margin: 0; color: var(--on-surface-variant); font-size: var(--fs-cell); }
-.login-btn { width: 100%; }
+.login-field { max-width: none; flex: none; width: 100%; border-radius: 6px; }
+.login-field:focus-within { border-color: var(--accent); }
+.login-eye {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--on-surface-variant);
+  font-size: 13px;
+  cursor: pointer;
+}
+.login-eye:hover { background: var(--hover); color: var(--on-surface); }
+.login-error {
+  margin: 0;
+  color: light-dark(#a4262c, #f2b8b5);
+  font-size: var(--fs-cell);
+}
+.login-btn { width: 100%; border-radius: 6px; }
+.login-host {
+  margin: 0;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--outline);
+  font-variant-numeric: tabular-nums;
+}
 
 /* -------------------------------------------------------------- tablet */
 
