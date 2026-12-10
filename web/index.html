@@ -40,6 +40,9 @@
         <a class="tab" href="#/console" data-route="console" aria-label="Console">
           <i class="fa-solid fa-terminal" aria-hidden="true"></i><span>Console</span>
         </a>
+        <a class="tab" href="#/files" data-route="files" aria-label="Files">
+          <i class="fa-solid fa-folder-open" aria-hidden="true"></i><span>Files</span>
+        </a>
       </div>
 
       <a class="top__gear" href="#/config" data-route="config" aria-label="Configuration" title="Configuration">
@@ -391,6 +394,20 @@
         <div class="term" id="console-term">
           <p class="term__empty" id="console-empty" hidden>No session. Use + to start one.</p>
         </div>
+      </article>
+    </section>
+
+    <!-- files -->
+    <section class="view" data-view="files" aria-labelledby="h-files" hidden>
+      <header class="titlebar">
+        <div class="titlebar__main">
+          <h1 id="h-files">Files</h1>
+          <p class="titlebar__sub" id="files-path">Home</p>
+        </div>
+      </header>
+      <article class="card">
+        <nav class="files__crumbs" id="files-crumbs" aria-label="Path"></nav>
+        <div id="files-list"></div>
       </article>
     </section>
 
