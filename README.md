@@ -235,6 +235,42 @@ tunnel (`ssh -L 8099:127.0.0.1:8099 ...`), or a tunnel like Cloudflare
 Tunnel — and keep the bind on `127.0.0.1`. A token sent over plain HTTP on
 a shared network can be sniffed by anyone on that network.
 
+#### Cloudflare Tunnel with your own domain
+
+The phone needs no inbound ports: `cloudflared` dials out to Cloudflare,
+which terminates HTTPS for your domain and forwards to the phone.
+
+1. In the [Cloudflare dashboard](https://dash.cloudflare.com), open
+   **Zero Trust → Networks → Tunnels** and create a tunnel (name it
+   anything, e.g. `pokettonode`). Copy the connector token.
+2. On the phone, install the connector and save the token (mode 600):
+   ```bash
+   curl -fsSL -o $PREFIX/bin/cloudflared \
+     https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64
+   chmod +x $PREFIX/bin/cloudflared
+   mkdir -p ~/.local/state/pokettonode
+   printf %s 'PASTE_TOKEN_HERE' > ~/.local/state/pokettonode/cloudflare.token
+   chmod 600 ~/.local/state/pokettonode/cloudflare.token
+   ```
+3. Run PokettoNode bound to localhost only, then start the tunnel:
+   ```bash
+   cd ~/pokettonode && ./setup.sh
+   setsid cloudflared tunnel --no-autoupdate run \
+     --token "$(cat ~/.local/state/pokettonode/cloudflare.token)" \
+     > cloudflared.log 2>&1 < /dev/null &
+   ```
+4. Back in the tunnel settings, add a **Public Hostname**:
+   subdomain `node` on your domain → service `http://127.0.0.1:8099`.
+   (Or `https://127.0.0.1:8099` if the server runs `--online`, with
+   *No TLS Verify* enabled under the hostname's TLS settings.)
+   DNS is created automatically. Open `https://node.<your-domain>` and
+   sign in with your account — no certificate warnings.
+
+To survive reboots, run the server with `./setup.sh --boot` and put an
+equivalent `cloudflared ... run --token ...` loop in
+`~/.termux/boot/`. Revoke access anytime by deleting the tunnel in the
+dashboard.
+
 ## Architecture
 
 ```
