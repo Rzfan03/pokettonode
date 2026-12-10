@@ -18,6 +18,7 @@ import pty
 import re
 import resource
 import select
+import shutil
 import signal
 import socket
 import struct
@@ -462,6 +463,73 @@ def jobs_snapshot() -> list[dict]:
         return list(JOBS)
 
 
+# --- power ---
+
+WAKELOCK = {"active": False}
+
+
+def read_battery() -> dict:
+    """Battery from Termux:API when present; sysfs is denied to apps on many phones."""
+    code, out = run(["termux-battery-status"], timeout=4)
+    if code == 0:
+        try:
+            data = json.loads(out)
+        except ValueError:
+            data = {}
+        pct = data.get("percentage")
+        if isinstance(pct, (int, float)):
+            return {
+                "available": True,
+                "source": "termux-api",
+                "percentage": int(pct),
+                "status": str(data.get("status") or ""),
+                "plugged": data.get("isPlugged"),
+                "health": str(data.get("health") or ""),
+                "temperature": data.get("temperature"),
+                "voltage": data.get("voltage"),
+            }
+    base = "/sys/class/power_supply/battery"
+    capacity = read_text(base + "/capacity")
+    if capacity is not None:
+        temp = read_text(base + "/temp")
+        return {
+            "available": True,
+            "source": "sysfs",
+            "percentage": int(capacity.strip()),
+            "status": (read_text(base + "/status") or "").strip(),
+            "plugged": None,
+            "health": (read_text(base + "/health") or "").strip(),
+            "temperature": int(temp.strip()) / 10 if temp else None,
+            "voltage": None,
+        }
+    return {
+        "available": False,
+        "source": None,
+        "hint": "Install Termux:API (pkg install termux-api, plus the Termux:API app) for battery readings.",
+    }
+
+
+def power_payload() -> dict:
+    return {
+        "battery": read_battery(),
+        "wakelock": {
+            "supported": shutil.which("termux-wake-lock") is not None,
+            "active": WAKELOCK["active"],
+        },
+    }
+
+
+def set_wakelock(enabled: bool) -> tuple[bool, str]:
+    cmd = "termux-wake-lock" if enabled else "termux-wake-unlock"
+    if shutil.which(cmd) is None:
+        return False, f"{cmd} not found (install termux-api)"
+    code, out = run([cmd], timeout=10)
+    if code != 0:
+        return False, out.strip() or f"{cmd} failed"
+    WAKELOCK["active"] = enabled
+    return True, ""
+
+
 # --- console: login shell over websocket (binary = terminal, text = control) ---
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -789,6 +857,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/overview":
             self._json(COLLECTOR.get() if COLLECTOR else {})
+        elif path == "/api/power":
+            self._json(power_payload())
         elif path == "/api/services":
             self._json({"services": read_services()})
         elif path == "/api/store":
@@ -830,6 +900,13 @@ class Handler(BaseHTTPRequestHandler):
                 verb = {"start": "up", "stop": "down", "restart": "restart"}[action]
                 code, out = run(["sv", verb, name], timeout=15)
                 self._json({"ok": code == 0, "output": out.strip(), "services": read_services()})
+            elif path == "/api/power/wakelock":
+                enabled = body.get("enabled") is True
+                ok, message = set_wakelock(enabled)
+                if not ok:
+                    self._error(message, 501)
+                    return
+                self._json({"ok": True, **power_payload()})
             elif path == "/api/store":
                 action = str(body.get("action", "install"))
                 package = str(body.get("package", ""))
