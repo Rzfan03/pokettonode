@@ -14,6 +14,7 @@ const state = {
   selectedJob: null,
   installed: null,
   logFile: "server",
+  filePath: "",
 };
 
 /* --------------------------------------------------------------- settings */
@@ -806,7 +807,7 @@ function route() {
   const raw = location.hash.replace(/^#\/?/, "");
   const [name, search] = raw.split("?");
   const routeName = name || "overview";
-  state.route = ["overview", "system", "services", "store", "activity", "console", "config"].includes(routeName) ? routeName : "overview";
+  state.route = ["overview", "system", "services", "store", "activity", "console", "files", "config"].includes(routeName) ? routeName : "overview";
 
   if (state.route === "store") {
     const q = new URLSearchParams(search || "").get("q");
@@ -838,6 +839,7 @@ function route() {
   if (state.route === "store") loadStore();
   if (state.route === "activity") every(() => { loadJobs(); loadLogs(); }, 3000);
   if (state.route === "console") consoleOpen();
+  if (state.route === "files") loadFiles(state.filePath || "");
   if (state.route === "config") {
     paintSettings();
     loadConfig();
@@ -1439,6 +1441,52 @@ async function loadJobs() {
     if (job) $("#act-log").textContent = job.log.join("\n") || "no output";
   }
 }
+
+async function loadFiles(path) {
+  state.filePath = path || "";
+  let data;
+  try {
+    data = await api(`/api/files?path=${encodeURIComponent(state.filePath)}`);
+  } catch {
+    $("#files-list").innerHTML = `<p class="card__note">Cannot read this folder.</p>`;
+    return;
+  }
+  const segments = data.path ? data.path.split("/") : [];
+  $("#files-path").textContent = data.path ? `~/${data.path}` : "Home";
+  $("#files-crumbs").innerHTML =
+    `<button class="files__crumb" type="button" data-path="">Home</button>` +
+    segments.map((seg, i) => {
+      const p = segments.slice(0, i + 1).join("/");
+      return `<span aria-hidden="true">/</span><button class="files__crumb" type="button" data-path="${esc(p)}">${esc(seg)}</button>`;
+    }).join("");
+
+  const join = (name) => (data.path ? `${data.path}/${name}` : name);
+  const rows = [];
+  if (data.path) {
+    const parent = segments.slice(0, -1).join("/");
+    rows.push(`<div class="files__row"><i class="fa-solid fa-arrow-turn-up" aria-hidden="true"></i><button class="files__name" type="button" data-path="${esc(parent)}">..</button><span class="files__meta"></span></div>`);
+  }
+  for (const e of data.entries) {
+    const full = join(e.name);
+    const date = new Date(e.modified * 1000).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+    const meta = e.type === "dir" ? date : `${bytes(e.size)} · ${date}`;
+    const name = e.type === "dir"
+      ? `<button class="files__name" type="button" data-path="${esc(full)}">${esc(e.name)}</button>`
+      : `<span class="files__name">${esc(e.name)}</span>`;
+    const action = e.type === "dir" ? "" : `<a class="btn btn--text btn--sm" href="/api/files/download?path=${encodeURIComponent(full)}" download aria-label="Download ${esc(e.name)}"><i class="fa-solid fa-download" aria-hidden="true"></i></a>`;
+    rows.push(`<div class="files__row"><i class="fa-solid ${e.type === "dir" ? "fa-folder" : "fa-file"}" aria-hidden="true"></i>${name}<span class="files__meta">${meta}</span>${action}</div>`);
+  }
+  $("#files-list").innerHTML = rows.length ? rows.join("") : `<p class="card__note">Empty folder.</p>`;
+}
+
+$("#files-crumbs").addEventListener("click", (event) => {
+  const crumb = event.target.closest("[data-path]");
+  if (crumb) loadFiles(crumb.dataset.path);
+});
+$("#files-list").addEventListener("click", (event) => {
+  const btn = event.target.closest("[data-path]");
+  if (btn) loadFiles(btn.dataset.path);
+});
 
 async function loadLogs() {
   const el = $("#log-view");
