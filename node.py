@@ -12,6 +12,7 @@ import argparse
 import base64
 import fcntl
 import hashlib
+import mimetypes
 import json
 import os
 import pty
@@ -29,7 +30,7 @@ import threading
 import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 PREFIX = os.environ.get("PREFIX", "/data/data/com.termux/files/usr")
 HOME = os.path.expanduser("~")
@@ -484,6 +485,49 @@ def jobs_snapshot() -> list[dict]:
         return list(JOBS)
 
 
+# --- files (read-only, confined to $HOME) ---
+
+FILES_ROOT = os.path.realpath(HOME)
+DOWNLOAD_MAX = 64 * 1024 * 1024
+
+
+def _file_path(rel: str) -> str | None:
+    """Resolve rel inside FILES_ROOT; None when it escapes (incl. via symlink)."""
+    candidate = os.path.realpath(os.path.join(FILES_ROOT, rel or "."))
+    if candidate != FILES_ROOT and not candidate.startswith(FILES_ROOT + os.sep):
+        return None
+    return candidate
+
+
+def list_files(rel: str) -> dict | None:
+    path = _file_path(rel)
+    if path is None or not os.path.isdir(path):
+        return None
+    entries = []
+    try:
+        names = sorted(os.listdir(path), key=str.lower)
+    except OSError:
+        return None
+    for name in names:
+        full = os.path.join(path, name)
+        try:
+            st = os.stat(full)
+        except OSError:
+            continue
+        is_dir = os.path.isdir(full)
+        entries.append({
+            "name": name,
+            "type": "dir" if is_dir else "file",
+            "size": None if is_dir else st.st_size,
+            "modified": int(st.st_mtime),
+        })
+    rel_norm = os.path.relpath(path, FILES_ROOT)
+    return {
+        "path": "" if rel_norm == "." else rel_norm,
+        "entries": entries,
+    }
+
+
 # --- power ---
 
 WAKELOCK = {"active": False}
@@ -862,6 +906,33 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _serve_download(self, rel: str) -> None:
+        path = _file_path(rel)
+        if path is None:
+            self._error("path outside home", 403)
+            return
+        if not os.path.isfile(path):
+            self._error("not a file", 404)
+            return
+        size = os.path.getsize(path)
+        if size > DOWNLOAD_MAX:
+            self._error("file too large to download here", 413)
+            return
+        ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        filename = quote(os.path.basename(path))
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{filename}")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with open(path, "rb") as fh:
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+
     # routes
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -888,6 +959,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"packages": installed_packages(), "installed": True})
             else:
                 self._json({"packages": _mark_installed(search_packages(q)), "installed": False})
+        elif path == "/api/files":
+            result = list_files((query.get("path") or [""])[0])
+            if result is None:
+                self._error("unknown path", 404)
+            else:
+                self._json(result)
+        elif path == "/api/files/download":
+            self._serve_download((query.get("path") or [""])[0])
         elif path == "/api/logs":
             name = (query.get("file") or ["server"])[0]
             try:
