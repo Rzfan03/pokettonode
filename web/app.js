@@ -13,6 +13,7 @@ const state = {
   timers: [],
   selectedJob: null,
   installed: null,
+  logFile: "server",
 };
 
 /* --------------------------------------------------------------- settings */
@@ -759,7 +760,7 @@ function route() {
   }
   if (state.route === "services") every(loadServices, 3000);
   if (state.route === "store") loadStore();
-  if (state.route === "activity") every(loadJobs, 3000);
+  if (state.route === "activity") every(() => { loadJobs(); loadLogs(); }, 3000);
   if (state.route === "console") consoleOpen();
   if (state.route === "config") {
     paintSettings();
@@ -1352,6 +1353,23 @@ async function loadJobs() {
     if (job) $("#act-log").textContent = job.log.join("\n") || "no output";
   }
 }
+
+async function loadLogs() {
+  const el = $("#log-view");
+  if (!el) return;
+  let data;
+  try { data = await api(`/api/logs?file=${state.logFile}`); } catch { return; }
+  el.textContent = data.available ? (data.lines.join("\n") || "Log is empty.") : "No log at that path on this device.";
+  el.scrollTop = el.scrollHeight;
+}
+
+$$("[data-log]").forEach((button) => {
+  button.addEventListener("click", () => {
+    state.logFile = button.dataset.log;
+    $$("[data-log]").forEach((b) => b.setAttribute("aria-selected", String(b === button)));
+    loadLogs();
+  });
+});
 
 $("#jobs").addEventListener("click", (event) => {
   const row = event.target.closest("[data-job]");
