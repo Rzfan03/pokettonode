@@ -1221,6 +1221,71 @@ html[data-charts="hide"] .card--cores { display: none; }
 #console-status[data-state="live"]::before { background: var(--accent); }
 #console-status[data-state="wait"]::before { background: var(--on-surface-variant); }
 
+/* --------------------------------------------------------------- files */
+
+.files__crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+  color: var(--outline);
+}
+.files__crumb {
+  border: 0;
+  background: none;
+  color: var(--on-surface-variant);
+  font-family: inherit;
+  font-size: var(--fs-cell);
+  font-weight: var(--fw-medium);
+  padding: 4px 7px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.files__crumb:hover { background: var(--hover); color: var(--on-surface); }
+
+.files__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--rule);
+}
+.files__row:first-child { border-top: 0; }
+.files__row > i {
+  width: 18px;
+  flex: none;
+  text-align: center;
+  color: var(--on-surface-variant);
+  font-size: 14px;
+}
+.files__name {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--on-surface);
+  font-family: inherit;
+  font-size: var(--fs-body);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.files__name { cursor: pointer; }
+button.files__name:hover { text-decoration: underline; }
+.files__meta {
+  flex: none;
+  color: var(--outline);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .files__meta { display: none; }
+}
+
 /* -------------------------------------------------------------- tablet */
 
 @media (max-width: 1080px) {
@@ -1275,7 +1340,7 @@ html[data-charts="hide"] .card--cores { display: none; }
     display: grid;
     place-items: center;
     gap: 0;
-    width: clamp(34px, 10.6vw, 44px);
+    width: clamp(30px, 9.4vw, 42px);
     padding: 0;
     font-size: 0;
     color: var(--outline);
