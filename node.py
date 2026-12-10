@@ -480,6 +480,15 @@ def read_log(name: str, limit: int = 200) -> dict:
     return {"file": name, "available": True, "lines": text.splitlines()[-limit:]}
 
 
+def read_cron() -> dict:
+    if shutil.which("crontab") is None:
+        return {"installed": False, "running": False, "lines": [], "hint": "Install cronie from the Store to schedule jobs."}
+    code, out = run(["crontab", "-l"], timeout=5)
+    lines = out.splitlines() if code == 0 else []
+    running = any((proc_stat(pid) or ("",))[0] == "crond" for pid in proc_pids())
+    return {"installed": True, "running": running, "lines": lines}
+
+
 def jobs_snapshot() -> list[dict]:
     with JOBS_LOCK:
         return list(JOBS)
@@ -967,6 +976,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(result)
         elif path == "/api/files/download":
             self._serve_download((query.get("path") or [""])[0])
+        elif path == "/api/cron":
+            self._json(read_cron())
         elif path == "/api/logs":
             name = (query.get("file") or ["server"])[0]
             try:
