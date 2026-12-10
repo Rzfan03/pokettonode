@@ -683,7 +683,10 @@ function route() {
     tickClock();
     loadHomeApps();
   }
-  if (state.route === "system") every(loadOverview, settings.refresh);
+  if (state.route === "system") {
+    every(loadOverview, settings.refresh);
+    every(loadPower, 5000);
+  }
   if (state.route === "services") every(loadServices, 3000);
   if (state.route === "store") loadStore();
   if (state.route === "activity") every(loadJobs, 3000);
@@ -835,6 +838,50 @@ function renderChart(series) {
 }
 
 /* -------------------------------------------------------------- services */
+
+async function loadPower() {
+  let data;
+  try { data = await api("/api/power"); } catch { return; }
+  const battery = data.battery || {};
+  const fmt = (value, unit = "") => (value === null || value === undefined || value === "" ? "—" : `${value}${unit}`);
+  if (battery.available) {
+    $("#power-meta").textContent = battery.source === "termux-api" ? "Termux:API" : "sysfs";
+    fillKV("#power-kv", [
+      ["Level", `${battery.percentage}%`],
+      ["Status", battery.status || "—"],
+      ["Plugged", battery.plugged === true || battery.plugged === "true" ? "yes" : battery.plugged ? String(battery.plugged) : "no"],
+      ["Temperature", fmt(battery.temperature, " °C")],
+      ["Health", battery.health || "—"],
+      ["Voltage", fmt(battery.voltage, " mV")],
+    ]);
+  } else {
+    $("#power-meta").textContent = "unavailable";
+    fillKV("#power-kv", [
+      ["Battery", "unavailable on this device"],
+      ["Hint", battery.hint || "Install Termux:API for battery readings."],
+    ]);
+  }
+  const wake = data.wakelock || {};
+  const btn = $("#wakelock-btn");
+  btn.disabled = !wake.supported;
+  $("#wakelock-label").textContent = wake.active ? "Wake lock: on" : "Wake lock: off";
+  $("#wakelock-note").textContent = wake.supported
+    ? (wake.active ? "CPU stays awake while plugged in." : "Off: the CPU may sleep to save battery.")
+    : "termux-wake-lock not found (install termux-api)";
+}
+
+$("#wakelock-btn")?.addEventListener("click", async () => {
+  const btn = $("#wakelock-btn");
+  const turningOn = !btn.disabled && $("#wakelock-label").textContent !== "Wake lock: on";
+  btn.disabled = true;
+  try {
+    await api("/api/power/wakelock", { method: "POST", body: JSON.stringify({ enabled: turningOn }) });
+    toast(turningOn ? "Wake lock on" : "Wake lock off");
+  } catch (error) {
+    toast(`Wake lock: ${error.message}`);
+  }
+  await loadPower();
+});
 
 async function loadServices() {
   let data;
