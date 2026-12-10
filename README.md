@@ -54,7 +54,20 @@ shown empty, not guessed.
 All you need is **Python 3.10+**. No `npm install`, no build step, no pip
 packages — the server uses only the standard library.
 
-### Option 1 — setup.sh (recommended)
+### Option 0 — one-liner (no clone)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Rzfan03/pokettonode/main/install.sh | bash
+```
+
+Downloads the repo into `~/pokettonode` and runs `setup.sh`. Pass setup
+flags after `--`, for example online mode:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Rzfan03/pokettonode/main/install.sh | bash -s -- --online
+```
+
+### Option 1 — setup.sh (from a clone)
 
 ```bash
 git clone https://github.com/Rzfan03/pokettonode.git
