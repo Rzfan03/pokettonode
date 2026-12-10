@@ -661,6 +661,15 @@ html[data-density="compact"] .tab { padding: 0 10px; }
   outline: none;
 }
 .field input::placeholder { color: var(--outline); }
+.field:focus-within { border-color: var(--accent); }
+
+.form-group { display: flex; flex-direction: column; gap: 8px; }
+.form-label {
+  font-size: var(--fs-cell);
+  font-weight: var(--fw-medium);
+  color: var(--on-surface-variant);
+}
+.form-hint { font-size: var(--fs-meta); color: var(--outline); }
 
 .segmented {
   display: inline-flex;
@@ -749,9 +758,12 @@ html[data-density="compact"] .tab { padding: 0 10px; }
 
 /* custom shortcut form + list */
 .custom-list li { grid-template-columns: minmax(0, 1fr) auto; }
-.custom-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
-.custom-form .field { flex: 1 1 200px; min-width: 180px; max-width: none; }
+.custom-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; margin-top: 16px; }
+.custom-group { flex: 1 1 200px; min-width: 180px; }
+.custom-form .field { flex: none; width: 100%; max-width: none; }
+.custom-form .segmented { height: 40px; align-items: center; }
 .custom-form .segmented button { padding: 0 11px; font-size: 12px; }
+.custom-form .btn { height: 40px; }
 
 /* the device table is the spec sheet: values in mono, aligned right */
 [data-view="config"] .kv .v {
@@ -1328,9 +1340,8 @@ button.files__name:hover { text-decoration: underline; }
   font-weight: 500;
   letter-spacing: -.02em;
 }
-.login-card form { display: flex; flex-direction: column; gap: 12px; }
+.login-card form { display: flex; flex-direction: column; gap: 16px; }
 .login-field { max-width: none; flex: none; width: 100%; border-radius: 6px; }
-.login-field:focus-within { border-color: var(--accent); }
 .login-eye {
   display: grid;
   place-items: center;

@@ -681,22 +681,31 @@
                 </div>
                 <ul class="widgets custom-list" id="cfg-custom"></ul>
                 <form class="custom-form" id="cfg-custom-form">
-                  <label class="field">
-                    <i class="fa-solid fa-link" aria-hidden="true"></i>
-                    <input id="cfg-custom-url" type="url" placeholder="https://192.168.1.10/admin" required aria-label="Shortcut URL">
-                  </label>
-                  <label class="field">
-                    <input id="cfg-custom-label" type="text" maxlength="40" placeholder="Label" required aria-label="Shortcut label">
-                  </label>
-                  <div class="segmented" role="group" aria-label="Shortcut icon">
+                  <div class="form-group custom-group">
+                    <label class="form-label" for="cfg-custom-url">URL</label>
+                    <label class="field">
+                      <i class="fa-solid fa-link" aria-hidden="true"></i>
+                      <input id="cfg-custom-url" type="url" placeholder="https://192.168.1.10/admin" required aria-label="Shortcut URL">
+                    </label>
+                  </div>
+                  <div class="form-group custom-group">
+                    <label class="form-label" for="cfg-custom-label">Label</label>
+                    <label class="field">
+                      <input id="cfg-custom-label" type="text" maxlength="40" placeholder="My server" required aria-label="Shortcut label">
+                    </label>
+                  </div>
+                  <div class="form-group custom-group">
+                    <span class="form-label" id="cfg-custom-icon-label">Icon</span>
+                    <div class="segmented" role="group" aria-labelledby="cfg-custom-icon-label">
                     <button type="button" data-custom-icon="fa-solid fa-link" aria-selected="true" aria-label="Link icon"><i class="fa-solid fa-link" aria-hidden="true"></i></button>
                     <button type="button" data-custom-icon="fa-solid fa-globe" aria-selected="false" aria-label="Globe icon"><i class="fa-solid fa-globe" aria-hidden="true"></i></button>
                     <button type="button" data-custom-icon="fa-solid fa-terminal" aria-selected="false" aria-label="Terminal icon"><i class="fa-solid fa-terminal" aria-hidden="true"></i></button>
                     <button type="button" data-custom-icon="fa-solid fa-folder-open" aria-selected="false" aria-label="Folder icon"><i class="fa-solid fa-folder-open" aria-hidden="true"></i></button>
                     <button type="button" data-custom-icon="fa-solid fa-server" aria-selected="false" aria-label="Server icon"><i class="fa-solid fa-server" aria-hidden="true"></i></button>
                     <button type="button" data-custom-icon="fa-solid fa-chart-line" aria-selected="false" aria-label="Chart icon"><i class="fa-solid fa-chart-line" aria-hidden="true"></i></button>
+                    </div>
                   </div>
-                  <button class="btn btn--tonal btn--sm" type="submit">Add</button>
+                  <button class="btn btn--tonal" type="submit">Add</button>
                 </form>
               </div>
 

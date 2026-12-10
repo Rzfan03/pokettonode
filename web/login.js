@@ -18,10 +18,12 @@ eye.addEventListener("click", () => {
 });
 
 const loginNote = document.querySelector("#login-note");
+const passwordLabel = document.querySelector("#login-password-label");
 
 modeToggle.addEventListener("click", () => {
   tokenMode = !tokenMode;
   loginNote.textContent = tokenMode ? "Sign in with the server token" : "Sign in to this server";
+  passwordLabel.textContent = tokenMode ? "Server token" : "Password";
   userRow.hidden = tokenMode;
   passInput.placeholder = tokenMode ? "Server token" : "Password";
   passInput.setAttribute("aria-label", tokenMode ? "Server token" : "Password");
