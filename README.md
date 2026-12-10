@@ -2,7 +2,7 @@
 
 # PokettoNode （ポケットノード）
 
-**Monitoring dashboard, package manager, and console for an old Android phone turned homeserver (Termux, Python stdlib).**
+**Turn an old Android phone into a home server — monitor it, manage packages, and open a terminal, all from the browser.**
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
@@ -13,10 +13,9 @@
 
 </div>
 
-PokettoNode turns an old Android phone (or any small Linux server) into a home
-node you can monitor and control from the browser: real-time device status,
-start/stop services, install/remove Termux packages, and a **real terminal
-right in the browser** — without picking the phone up.
+PokettoNode runs on the phone itself (Termux, Python stdlib only) and gives
+you real-time stats, services, packages, and a **real terminal in the
+browser** — without picking the phone up.
 
 Every number it shows is read from the device itself (`/proc`, sysfs, `sv`,
 `dpkg`/`apt`). Nothing is made up: values Android does not let apps read are
