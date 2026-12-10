@@ -20,7 +20,7 @@ const state = {
 /* --------------------------------------------------------------- settings */
 
 // Preferences live in this browser only; they never change device data.
-const APP_VERSION = "1.1.0";
+const APP_VERSION = "1.2.0";
 const SETTINGS_KEY = "pokettonode.settings";
 const WIDGET_ORDER = ["clock", "perf", "storage", "net"];
 const WIDGET_LABEL = { clock: "Clock and date", perf: "Performance", storage: "Storage", net: "Network" };
