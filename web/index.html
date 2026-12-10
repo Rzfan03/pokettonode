@@ -40,6 +40,9 @@
         <a class="tab" href="#/console" data-route="console" aria-label="Console">
           <i class="fa-solid fa-terminal" aria-hidden="true"></i><span>Console</span>
         </a>
+        <a class="tab" href="#/chat" data-route="chat" aria-label="Chat">
+          <i class="fa-solid fa-comments" aria-hidden="true"></i><span>Chat</span>
+        </a>
         <a class="tab" href="#/files" data-route="files" aria-label="Files">
           <i class="fa-solid fa-folder-open" aria-hidden="true"></i><span>Files</span>
         </a>
@@ -403,6 +406,50 @@
         <div class="term" id="console-term">
           <p class="term__empty" id="console-empty" hidden>No session. Use + to start one.</p>
         </div>
+      </article>
+    </section>
+
+    <!-- chat -->
+    <section class="view view--chat" data-view="chat" aria-labelledby="h-chat" hidden>
+      <header class="titlebar">
+        <div class="titlebar__main">
+          <h1 id="h-chat">Chat</h1>
+          <p class="titlebar__sub" id="chat-status">Free AI APIs, one place.</p>
+        </div>
+        <div class="titlebar__actions chat__pickers">
+          <label class="field chat-field">
+            <i class="fa-solid fa-server" aria-hidden="true"></i>
+            <select id="chat-provider" aria-label="Provider"></select>
+          </label>
+          <label class="field chat-field">
+            <i class="fa-solid fa-cube" aria-hidden="true"></i>
+            <select id="chat-model" aria-label="Model"></select>
+          </label>
+        </div>
+      </header>
+
+      <article class="card card--chat">
+        <div class="ctabs" id="chat-tabs">
+          <div class="ctabs__list" id="chat-tablist" role="tablist" aria-label="Chat sessions"></div>
+          <button class="ctabs__add" type="button" id="chat-add" aria-label="New chat" title="New chat">
+            <i class="fa-solid fa-plus" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="chat__log" id="chat-log" aria-live="polite"></div>
+        <div class="chat__empty" id="chat-empty" hidden>
+          <p class="card__note">No chat provider is configured yet. Add a free API key on the phone, then restart the server:</p>
+          <pre class="log">mkdir -p ~/.local/state/pokettonode
+cat &gt; ~/.local/state/pokettonode/chat.env &lt;&lt;'EOF'
+OPENROUTER_API_KEY=your-key
+EOF
+chmod 600 ~/.local/state/pokettonode/chat.env</pre>
+          <p class="card__note">Supported keys: OPENROUTER_API_KEY, GROQ_API_KEY, GOOGLE_AI_API_KEY, MISTRAL_API_KEY, CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID. A local Ollama server is detected automatically.</p>
+        </div>
+        <form class="chat__composer" id="chat-composer">
+          <textarea id="chat-input" rows="2" placeholder="Message…" aria-label="Message"></textarea>
+          <button class="btn btn--filled" type="submit" id="chat-send">Send</button>
+          <button class="btn btn--tonal" type="button" id="chat-stop" hidden>Stop</button>
+        </form>
       </article>
     </section>
 

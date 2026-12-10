@@ -808,7 +808,7 @@ function route() {
   const raw = location.hash.replace(/^#\/?/, "");
   const [name, search] = raw.split("?");
   const routeName = name || "overview";
-  state.route = ["overview", "system", "services", "store", "activity", "console", "files", "config"].includes(routeName) ? routeName : "overview";
+  state.route = ["overview", "system", "services", "store", "activity", "console", "chat", "files", "config"].includes(routeName) ? routeName : "overview";
 
   if (state.route === "store") {
     const q = new URLSearchParams(search || "").get("q");
@@ -840,6 +840,7 @@ function route() {
   if (state.route === "store") loadStore();
   if (state.route === "activity") every(() => { loadJobs(); loadLogs(); }, 3000);
   if (state.route === "console") consoleOpen();
+  if (state.route === "chat") chatOpen();
   if (state.route === "files") loadFiles(state.filePath || "");
   if (state.route === "config") {
     paintSettings();
@@ -1924,6 +1925,307 @@ $("#console-clear").addEventListener("click", () => {
   tab.term.focus();
 });
 $("#console-new").addEventListener("click", consoleRestart);
+
+/* ------------------------------------------------------------------ chat */
+
+// Multi-session chat over the server-side provider proxy. Keys never reach
+// the browser; sessions live in this browser's localStorage only.
+const CHAT_KEY = "pokettonode.chat.v1";
+const CHAT_MAX_SESSIONS = 8;
+
+const ChatPage = {
+  sessions: [],
+  active: null,
+  seq: 0,
+  providers: [],
+  abort: null,
+  streaming: false,
+  loaded: false,
+};
+
+function chatSave() {
+  try {
+    localStorage.setItem(CHAT_KEY, JSON.stringify({
+      sessions: ChatPage.sessions.slice(-CHAT_MAX_SESSIONS).map((s) => ({
+        ...s,
+        messages: s.messages.slice(-100),
+      })),
+      active: ChatPage.active,
+      seq: ChatPage.seq,
+    }));
+  } catch { /* storage unavailable */ }
+}
+
+function chatLoad() {
+  let data = null;
+  try { data = JSON.parse(localStorage.getItem(CHAT_KEY) || "null"); } catch { data = null; }
+  if (data && Array.isArray(data.sessions) && data.sessions.length) {
+    ChatPage.sessions = data.sessions;
+    ChatPage.active = data.active;
+    ChatPage.seq = Number(data.seq) || data.sessions.length;
+  }
+  if (!ChatPage.sessions.length) chatNewSession(false);
+  if (!ChatPage.sessions.some((s) => s.id === ChatPage.active)) {
+    ChatPage.active = ChatPage.sessions[0].id;
+  }
+}
+
+function chatSession() {
+  return ChatPage.sessions.find((s) => s.id === ChatPage.active) || null;
+}
+
+function chatStatus(text) {
+  const el = $("#chat-status");
+  if (el) el.textContent = text;
+}
+
+function chatModelOptions(provider) {
+  return provider ? provider.models : [];
+}
+
+function chatFillPickers() {
+  const session = chatSession();
+  const providerSel = $("#chat-provider");
+  const modelSel = $("#chat-model");
+  providerSel.innerHTML = ChatPage.providers.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("");
+  const wantedProvider = session?.provider || ChatPage.providers[0]?.id || "";
+  providerSel.value = ChatPage.providers.some((p) => p.id === wantedProvider) ? wantedProvider : (ChatPage.providers[0]?.id || "");
+  const provider = ChatPage.providers.find((p) => p.id === providerSel.value);
+  const models = chatModelOptions(provider);
+  modelSel.innerHTML = models.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("");
+  const wantedModel = session?.model || "";
+  modelSel.value = models.some((m) => m.id === wantedModel) ? wantedModel : (models[0]?.id || "");
+  if (session) {
+    session.provider = providerSel.value;
+    session.model = modelSel.value;
+  }
+  const configured = ChatPage.providers.length > 0;
+  providerSel.disabled = !configured;
+  modelSel.disabled = !configured;
+  $("#chat-send").disabled = !configured;
+  $("#chat-input").disabled = !configured;
+  $("#chat-empty").hidden = configured;
+  $("#chat-log").hidden = !configured;
+}
+
+function chatRenderTabs() {
+  const list = $("#chat-tablist");
+  if (!list) return;
+  list.innerHTML = ChatPage.sessions.map((s) => `
+    <div class="ctab"${s.id === ChatPage.active ? ' data-active="true"' : ""}>
+      <button class="ctab__pick" type="button" role="tab" data-chat-tab="${s.id}"
+        aria-selected="${s.id === ChatPage.active}" title="${esc(s.title)}"><span>${esc(s.title)}</span></button>
+      <button class="ctab__close" type="button" data-chat-close="${s.id}" aria-label="Close ${esc(s.title)}">
+        <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+      </button>
+    </div>`).join("");
+  $("#chat-add").disabled = ChatPage.sessions.length >= CHAT_MAX_SESSIONS;
+}
+
+function chatTextToHtml(text) {
+  const parts = String(text).split("```");
+  return parts.map((part, i) => {
+    if (i % 2 === 1) return `<pre class="chat__code">${esc(part.replace(/^\n/, ""))}</pre>`;
+    let html = esc(part)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    return html.replace(/\n/g, "<br>");
+  }).join("");
+}
+
+function chatRender() {
+  const session = chatSession();
+  const log = $("#chat-log");
+  if (!log || !session) return;
+  log.innerHTML = session.messages.length ? session.messages.map((m) => `
+    <div class="chat__msg chat__msg--${esc(m.role)}">
+      <span class="chat__role">${esc(m.role === "user" ? "You" : (m.label || "Assistant"))}</span>
+      <div class="chat__body">${chatTextToHtml(m.content)}</div>
+    </div>`).join("") : `<p class="card__note chat__hint">New chat — pick a model above, then say hello.</p>`;
+  log.scrollTop = log.scrollHeight;
+}
+
+function chatActivate(id) {
+  ChatPage.active = id;
+  chatRenderTabs();
+  chatFillPickers();
+  chatRender();
+  chatSave();
+}
+
+function chatNewSession(activate = true) {
+  const session = {
+    id: ++ChatPage.seq,
+    title: "New chat",
+    provider: ChatPage.providers[0]?.id || "",
+    model: ChatPage.providers[0]?.models?.[0]?.id || "",
+    messages: [],
+  };
+  ChatPage.sessions.push(session);
+  if (activate) chatActivate(session.id);
+  else ChatPage.active = session.id;
+  chatSave();
+  return session;
+}
+
+function chatClose(id) {
+  const index = ChatPage.sessions.findIndex((s) => s.id === id);
+  if (index < 0) return;
+  ChatPage.sessions.splice(index, 1);
+  if (!ChatPage.sessions.length) chatNewSession(false);
+  if (ChatPage.active === id) ChatPage.active = ChatPage.sessions[Math.min(index, ChatPage.sessions.length - 1)].id;
+  chatRenderTabs();
+  chatFillPickers();
+  chatRender();
+  chatSave();
+}
+
+async function chatLoadProviders() {
+  try {
+    const data = await api("/api/chat/providers");
+    ChatPage.providers = data.providers || [];
+  } catch {
+    ChatPage.providers = [];
+  }
+  chatFillPickers();
+  const provider = ChatPage.providers.find((p) => p.id === $("#chat-provider").value);
+  chatStatus(provider ? `${provider.label} ready` : "No provider configured yet");
+}
+
+async function chatOpen() {
+  if (!ChatPage.loaded) {
+    chatLoad();
+    ChatPage.loaded = true;
+  }
+  chatRenderTabs();
+  chatFillPickers();
+  chatRender();
+  await chatLoadProviders();
+  chatRender();
+}
+
+$("#chat-provider")?.addEventListener("change", () => {
+  const session = chatSession();
+  if (session) session.provider = $("#chat-provider").value;
+  chatFillPickers();
+  chatSave();
+});
+$("#chat-model")?.addEventListener("change", () => {
+  const session = chatSession();
+  if (session) session.model = $("#chat-model").value;
+  chatSave();
+});
+
+$("#chat-tabs").addEventListener("click", (event) => {
+  const close = event.target.closest("[data-chat-close]");
+  if (close) {
+    chatClose(Number(close.dataset.chatClose));
+    return;
+  }
+  const pick = event.target.closest("[data-chat-tab]");
+  if (pick) chatActivate(Number(pick.dataset.chatTab));
+  else if (event.target.closest("#chat-add")) {
+    if (ChatPage.sessions.length >= CHAT_MAX_SESSIONS) {
+      toast(`Chat limit is ${CHAT_MAX_SESSIONS} sessions.`);
+      return;
+    }
+    chatNewSession();
+  }
+});
+
+async function chatSend(text) {
+  const session = chatSession();
+  if (!session || ChatPage.streaming) return;
+  const provider = ChatPage.providers.find((p) => p.id === session.provider);
+  if (!provider || !session.model) {
+    toast("No chat provider configured.");
+    return;
+  }
+  session.messages.push({ role: "user", content: text });
+  if (session.title === "New chat") session.title = text.slice(0, 28) || "New chat";
+  const modelLabel = provider.models.find((m) => m.id === session.model)?.label || session.model;
+  const reply = { role: "assistant", content: "", label: modelLabel };
+  session.messages.push(reply);
+  chatRenderTabs();
+  chatRender();
+  chatSave();
+
+  ChatPage.streaming = true;
+  ChatPage.abort = new AbortController();
+  $("#chat-send").hidden = true;
+  $("#chat-stop").hidden = false;
+  chatStatus(`Asking ${modelLabel}…`);
+
+  try {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: session.provider,
+        model: session.model,
+        messages: session.messages.slice(0, -1).map((m) => ({ role: m.role, content: m.content })),
+      }),
+      signal: ChatPage.abort.signal,
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.error || `request failed (${response.status})`);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const events = buffer.split("\n\n");
+      buffer = events.pop() || "";
+      for (const event of events) {
+        for (const line of event.split("\n")) {
+          if (!line.startsWith("data:")) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+          try {
+            const json = JSON.parse(payload);
+            reply.content += json.choices?.[0]?.delta?.content || "";
+          } catch { /* keep partial lines buffered */ }
+        }
+      }
+      chatRender();
+    }
+    if (!reply.content) reply.content = "(empty reply)";
+  } catch (error) {
+    reply.content = error.name === "AbortError"
+      ? (reply.content || "") + "\n(stopped)"
+      : `Error: ${error.message}`;
+  } finally {
+    ChatPage.streaming = false;
+    ChatPage.abort = null;
+    $("#chat-send").hidden = false;
+    $("#chat-stop").hidden = true;
+    chatStatus(`${provider.label} ready`);
+    chatRender();
+    chatSave();
+  }
+}
+
+$("#chat-stop")?.addEventListener("click", () => ChatPage.abort?.abort());
+
+$("#chat-composer")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const input = $("#chat-input");
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  chatSend(text);
+});
+
+$("#chat-input")?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    $("#chat-composer").requestSubmit();
+  }
+});
 
 /* ------------------------------------------------------------------ boot */
 
