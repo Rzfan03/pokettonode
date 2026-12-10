@@ -862,6 +862,7 @@ async function api(path, options = {}) {
     cache: "no-store",
     ...options,
   });
+  if (response.status === 401 && location.pathname !== "/login.html") location.assign("/login.html");
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.error || `request failed (${response.status})`);
@@ -1902,6 +1903,8 @@ $("#console-clear").addEventListener("click", () => {
 $("#console-new").addEventListener("click", consoleRestart);
 
 /* ------------------------------------------------------------------ boot */
+
+if (location.search) history.replaceState(null, "", location.pathname + location.hash);
 
 applySettings();
 paintSettings();

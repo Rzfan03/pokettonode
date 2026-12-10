@@ -12,16 +12,19 @@ import argparse
 import base64
 import fcntl
 import hashlib
+import hmac
 import mimetypes
 import json
 import os
 import pty
 import re
 import resource
+import secrets
 import select
 import shutil
 import signal
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -337,6 +340,14 @@ class Collector:
 
 JOBS: deque[dict] = deque(maxlen=40)
 JOBS_LOCK = threading.Lock()
+
+# Login sessions and throttling. SESSIONS maps session id -> expiry (epoch).
+AUTH_LOCK = threading.Lock()
+SESSIONS: dict[str, float] = {}
+FAILED_LOGINS: dict[str, dict] = {}
+SESSION_TTL = 7 * 86400
+LOGIN_MAX_FAILS = 5
+LOGIN_LOCKOUT_SECONDS = 60
 
 _INSTALLED_CACHE: dict = {"at": 0.0, "names": set()}
 _SEARCH_CACHE: dict[str, tuple[float, list]] = {}
@@ -694,31 +705,115 @@ class Handler(BaseHTTPRequestHandler):
         return
 
     # helpers
-    def _json(self, payload, status: int = 200) -> None:
+    def _security_headers(self) -> None:
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self'; "
+            "connect-src 'self' ws: wss:; object-src 'none'; form-action 'self'; "
+            "base-uri 'self'; frame-ancestors 'none'",
+        )
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+
+    def _json(self, payload, status: int = 200, headers: list[tuple[str, str]] | None = None) -> None:
         body = json.dumps(payload).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self._security_headers()
+        for key, value in headers or []:
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
     def _error(self, message: str, status: int = 400) -> None:
         self._json({"error": message}, status)
 
+    def _client_ip(self) -> str:
+        return self.client_address[0] if self.client_address else ""
+
+    def _token_ok(self, candidate) -> bool:
+        return bool(self.token) and bool(candidate) and hmac.compare_digest(str(candidate), self.token)
+
+    def _cookie(self, name: str) -> str | None:
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            key, _, value = part.strip().partition("=")
+            if key == name:
+                return value
+        return None
+
+    def _new_session(self) -> str:
+        sid = secrets.token_urlsafe(32)
+        now = time.time()
+        with AUTH_LOCK:
+            for old in [k for k, exp in SESSIONS.items() if exp < now]:
+                del SESSIONS[old]
+            SESSIONS[sid] = now + SESSION_TTL
+        return sid
+
+    def _session_cookie(self, sid: str) -> str:
+        secure = "; Secure" if isinstance(self.connection, ssl.SSLSocket) else ""
+        return f"poketto_session={sid}; Path=/; HttpOnly; SameSite=Lax{secure}"
+
+    def _session_valid(self, sid: str | None) -> bool:
+        if not sid:
+            return False
+        with AUTH_LOCK:
+            exp = SESSIONS.get(sid, 0)
+            if exp < time.time():
+                SESSIONS.pop(sid, None)
+                return False
+            return True
+
+    def _record_failure(self) -> None:
+        ip = self._client_ip()
+        with AUTH_LOCK:
+            rec = FAILED_LOGINS.setdefault(ip, {"n": 0, "until": 0.0})
+            rec["n"] += 1
+            if rec["n"] >= LOGIN_MAX_FAILS:
+                rec["until"] = time.time() + LOGIN_LOCKOUT_SECONDS
+                rec["n"] = 0
+
+    def _record_success(self) -> None:
+        with AUTH_LOCK:
+            FAILED_LOGINS.pop(self._client_ip(), None)
+
+    def _login_limited(self) -> bool:
+        with AUTH_LOCK:
+            return FAILED_LOGINS.get(self._client_ip(), {}).get("until", 0) > time.time()
+
     def _authorised(self, query: dict) -> bool:
         if not self.token:
             return True
+        presented = False
         header = self.headers.get("X-Node-Token")
-        if header and header == self.token:
+        if header is not None:
+            presented = True
+            if self._token_ok(header):
+                self._record_success()
+                return True
+        if self._session_valid(self._cookie("poketto_session")):
+            self._record_success()
             return True
-        cookie = self.headers.get("Cookie") or ""
-        for part in cookie.split(";"):
-            key, _, value = part.strip().partition("=")
-            if key in ("poketto_token", "pn_token") and value == self.token:  # pn_token: pre-rename cookie
+        # Legacy cookies carried the master token itself; accept while migrating.
+        legacy = self._cookie("poketto_token") or self._cookie("pn_token")
+        if legacy is not None:
+            presented = True
+            if self._token_ok(legacy):
+                self._record_success()
                 return True
         supplied = (query.get("token") or [None])[0]
-        return supplied == self.token
+        if supplied is not None:
+            presented = True
+            if self._token_ok(supplied):
+                self._record_success()
+                return True
+        if presented:
+            self._record_failure()
+        return False
 
     def _origin_ok(self) -> bool:
         """Browsers always send Origin on a websocket; a foreign page must not
@@ -734,6 +829,9 @@ class Handler(BaseHTTPRequestHandler):
         return bool(netloc) and netloc == host
 
     def _console(self, query: dict) -> None:
+        if self.token and self._login_limited():
+            self._error("too many attempts, retry later", 429)
+            return
         if not self._authorised(query):
             self._error("unauthorised", 401)
             return
@@ -883,6 +981,21 @@ class Handler(BaseHTTPRequestHandler):
         rel = path.lstrip("/") or "index.html"
         if rel == "":
             rel = "index.html"
+        pending_session = None
+        if self.token:
+            supplied = (query.get("token") or [None])[0]
+            if supplied is not None and self._token_ok(supplied):
+                pending_session = self._new_session()
+                self._record_success()
+            elif supplied is not None:
+                self._record_failure()
+            allowed = rel == "login.html" or rel.endswith((".css", ".woff2", ".js"))
+            if not pending_session and not allowed and not self._session_valid(self._cookie("poketto_session")):
+                self.send_response(302)
+                self.send_header("Location", "/login.html")
+                self._security_headers()
+                self.end_headers()
+                return
         target = os.path.normpath(os.path.join(WEB_ROOT, rel))
         if not target.startswith(WEB_ROOT) or not os.path.isfile(target):
             target = os.path.join(WEB_ROOT, "index.html")
@@ -902,6 +1015,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        self._security_headers()
         # No stale UI: markup/styles/scripts are never cached. Fonts are immutable.
         ext = os.path.splitext(target)[1]
         if ext == ".woff2":
@@ -910,8 +1024,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
         else:
             self.send_header("Cache-Control", "no-cache")
-        if self.token and (query.get("token") or [None])[0] == self.token:
-            self.send_header("Set-Cookie", f"poketto_token={self.token}; Path=/; HttpOnly; SameSite=Lax")
+        if pending_session:
+            self.send_header("Set-Cookie", self._session_cookie(pending_session))
         self.end_headers()
         self.wfile.write(body)
 
@@ -934,6 +1048,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(size))
         self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{filename}")
         self.send_header("Cache-Control", "no-store")
+        self._security_headers()
         self.end_headers()
         with open(path, "rb") as fh:
             while True:
@@ -952,6 +1067,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not path.startswith("/api/"):
             self._serve_static(path, query)
+            return
+        if self.token and self._login_limited():
+            self._error("too many attempts, retry later", 429)
             return
         if not self._authorised(query):
             self._error("unauthorised", 401)
@@ -999,11 +1117,29 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
+        body = self._body()
+        path = parsed.path
+        if path == "/api/login":
+            if self.token and self._login_limited():
+                self._error("too many attempts, retry later", 429)
+                return
+            if not self._origin_ok():
+                self._error("cross-origin login", 403)
+                return
+            if self._token_ok(body.get("token")):
+                self._record_success()
+                sid = self._new_session()
+                self._json({"ok": True}, headers=[("Set-Cookie", self._session_cookie(sid))])
+            else:
+                self._record_failure()
+                self._error("wrong token", 401)
+            return
+        if self.token and self._login_limited():
+            self._error("too many attempts, retry later", 429)
+            return
         if not self._authorised(query):
             self._error("unauthorised", 401)
             return
-        body = self._body()
-        path = parsed.path
         try:
             if path == "/api/services":
                 name = str(body.get("name", ""))

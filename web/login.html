@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Sign in — PokettoNode</title>
+<link rel="stylesheet" href="/vendor/fa/css/fontawesome.min.css">
+<link rel="stylesheet" href="/vendor/fa/css/solid.min.css">
+<link rel="stylesheet" href="/app.css?v=2">
+</head>
+<body class="login-body">
+<main class="card login-card">
+  <h1>PokettoNode</h1>
+  <p class="card__note">Enter the server token to continue.</p>
+  <form id="login-form">
+    <label class="field login-field">
+      <i class="fa-solid fa-lock" aria-hidden="true"></i>
+      <input id="login-token" type="password" autocomplete="current-password" placeholder="Server token" required aria-label="Server token">
+    </label>
+    <p class="login-error" id="login-error" role="alert" hidden>Wrong token. Try again.</p>
+    <button class="btn btn--filled login-btn" type="submit">Sign in</button>
+  </form>
+</main>
+<script src="/login.js"></script>
+</body>
+</html>
