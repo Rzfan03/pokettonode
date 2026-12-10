@@ -26,18 +26,25 @@ shown empty, not guessed.
 ## Features
 
 - **Overview** — clock, CPU/RAM rings, storage, network traffic, and a grid of
-  installed launchable apps. Widgets can be reordered and hidden.
+  installed launchable apps plus your own shortcut tiles. Widgets can be
+  reordered and hidden.
 - **System** — device details: model, Android version, kernel, memory, disk,
-  cores, network, and history charts (sampled every 2 s, last 6 minutes).
-- **Services** — runit services (`sv`) with start/stop/restart controls.
+  cores, network, history charts (sampled every 2 s, last 6 minutes), and
+  power: battery readings when available plus a wake-lock toggle.
+- **Services** — runit services (`sv`) with start/stop/restart controls, and
+  a read-only view of scheduled (cron) jobs when cronie is installed.
 - **Store** — search, install, and remove Termux packages (`pkg`), with a job
   log you can follow on the Activity page.
-- **Activity** — this session's install/remove jobs and their output.
+- **Activity** — this session's install/remove jobs and their output, plus
+  a tail viewer for the server and SSH logs.
 - **Console** — a real login shell (bash/zsh/fish/sh) in the browser via
   xterm.js + websocket, multi-tab (up to 6 sessions), resizing with the window.
+- **Files** — read-only browser for `$HOME` with downloads. Paths are confined
+  to your home directory; the same caution as the Console applies.
 - **Configuration** — Material 3 light/dark/system themes, accent color,
   image/video/GIF wallpaper (stored locally in the browser), density, corner
-  radius, widget order, and validated settings backup/restore (JSON).
+  radius, widget order, optional browser alerts for stopped services and low
+  disk, and validated settings backup/restore (JSON).
 
 ## Quick start
 
@@ -70,6 +77,7 @@ PORT=8100 ./setup.sh                  # different port
 ./setup.sh --no-start                 # only check/install, do not start
 ./setup.sh --stop                     # stop the server
 HOST=0.0.0.0 TOKEN=your-long-secret ./setup.sh   # LAN access (token required)
+./setup.sh --boot                         # Termux:Boot auto-start on boot (needs the Termux:Boot app)
 ```
 
 ### Option 2 — manual
@@ -144,6 +152,8 @@ dashboard still works.
 - The console is sensitive: the websocket only upgrades for an Origin matching
   the Host, it is capped at 6 concurrent sessions, and each shell is the login
   shell of the user running the server.
+- `GET /api/files` and downloads under it cannot leave `$HOME` (symlinks and
+  `..` escapes are rejected), and downloads are capped at 64 MB.
 - The API (`/api/*`) rejects unauthenticated requests when a token is set.
 - Wallpaper and preferences are never sent to the server.
 
