@@ -1,0 +1,875 @@
+#!/usr/bin/env python3
+"""pokettonode server: stdlib only, runs anywhere Python 3.10+ does.
+
+All figures are read from the device itself (/proc, sysfs, sv, dpkg).
+Android 14 blocks much of procfs for apps, so unreadable values stay empty
+instead of being guessed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import fcntl
+import hashlib
+import json
+import os
+import pty
+import re
+import resource
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import termios
+import threading
+import time
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+PREFIX = os.environ.get("PREFIX", "/data/data/com.termux/files/usr")
+HOME = os.path.expanduser("~")
+WEB_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+STATE_DIR = os.path.join(HOME, ".local", "state", "pokettonode")
+SAMPLE_INTERVAL = 2.0
+HISTORY = 180  # 2s * 180 = 6 minutes
+
+PKG_NAME = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,63}$")
+
+# One-tap installs in the store.
+FEATURED = [
+    ("nginx", "Static web server and reverse proxy"),
+    ("nodejs-lts", "Node.js LTS runtime"),
+    ("python", "Python 3 interpreter"),
+    ("git", "Version control"),
+    ("tmux", "Terminal multiplexer, keeps sessions alive"),
+    ("cronie", "Cron scheduler"),
+    ("rsync", "Fast incremental file transfer"),
+    ("sqlite", "Embedded SQL database"),
+    ("jq", "JSON processor for shell pipelines"),
+    ("openssh", "SSH client and server"),
+]
+
+
+# --- system readers ---
+
+
+def read_text(path: str) -> str | None:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def run(cmd: list[str], timeout: float = 8.0) -> tuple[int, str]:
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env={**os.environ, "SVDIR": os.path.join(PREFIX, "var", "service")},
+        )
+        return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 127, str(exc)
+
+
+def proc_pids() -> list[int]:
+    pids = []
+    try:
+        for name in os.listdir("/proc"):
+            if name.isdigit():
+                pids.append(int(name))
+    except OSError:
+        pass
+    return pids
+
+
+def proc_stat(pid: int) -> tuple[str, int, int, int] | None:
+    """Return (comm, utime+stime jiffies, rss pages, ppid) for one pid."""
+    raw = read_text(f"/proc/{pid}/stat")
+    if not raw:
+        return None
+    try:
+        head, rest = raw.rsplit(")", 1)
+        comm = head.split("(", 1)[1]
+        parts = rest.split()
+        cpu = int(parts[11]) + int(parts[12])
+        rss = int(parts[21])
+        ppid = int(parts[1])
+        return comm, cpu, rss, ppid
+    except (IndexError, ValueError):
+        return None
+
+
+def calibrate_hz() -> int:
+    """Derive USER_HZ so jiffies can be turned into seconds without guessing."""
+    def self_cpu() -> int:
+        st = proc_stat(os.getpid())
+        return st[1] if st else 0
+
+    j0, r0 = self_cpu(), resource.getrusage(resource.RUSAGE_SELF)
+    t0 = time.monotonic()
+    end = t0 + 0.2
+    while time.monotonic() < end:
+        pass
+    j1, r1 = self_cpu(), resource.getrusage(resource.RUSAGE_SELF)
+    wall = time.monotonic() - t0
+    cpu = (r1.ru_utime + r1.ru_stime) - (r0.ru_utime + r0.ru_stime)
+    if j1 > j0 and cpu > 0.01 and wall > 0:
+        guess = (j1 - j0) / cpu
+        for candidate in (100, 200, 250, 300):
+            if abs(guess - candidate) < candidate * 0.25:
+                return candidate
+    return 100
+
+
+def read_meminfo() -> dict:
+    raw = read_text("/proc/meminfo") or ""
+    values = {}
+    for line in raw.splitlines():
+        if ":" in line:
+            key, _, rest = line.partition(":")
+            num = rest.strip().split(" ")[0]
+            if num.isdigit():
+                values[key] = int(num) * 1024
+    total = values.get("MemTotal", 0)
+    avail = values.get("MemAvailable", values.get("MemFree", 0))
+    swap_total = values.get("SwapTotal", 0)
+    swap_free = values.get("SwapFree", 0)
+    return {
+        "total": total,
+        "used": max(total - avail, 0),
+        "available": avail,
+        "cached": values.get("Cached", 0),
+        "swap_total": swap_total,
+        "swap_used": max(swap_total - swap_free, 0),
+    }
+
+
+def read_disk() -> dict:
+    st = os.statvfs(HOME)
+    total = st.f_blocks * st.f_frsize
+    free = st.f_bfree * st.f_frsize
+    avail = st.f_bavail * st.f_frsize
+    return {"total": total, "used": total - free, "free": avail}
+
+
+def read_cores() -> dict:
+    base = "/sys/devices/system/cpu"
+    freqs, maxes = [], []
+    for idx in range(64):
+        cur = read_text(f"{base}/cpu{idx}/cpufreq/scaling_cur_freq")
+        if cur is None:
+            continue
+        freqs.append(int(cur.strip()) * 1000)
+        top = read_text(f"{base}/cpu{idx}/cpufreq/cpuinfo_max_freq")
+        maxes.append(int(top.strip()) * 1000 if top else 0)
+    if not freqs:
+        online = read_text(f"{base}/online") or ""
+        count = len(online.replace("-", " ").split()) or os.cpu_count() or 0
+        return {"count": count, "freqs": [0] * count, "max": 0}
+    return {"count": len(freqs), "freqs": freqs, "max": max(maxes) if maxes else 0}
+
+
+def read_net() -> list[dict]:
+    code, out = run(["ifconfig"], timeout=4)
+    if code != 0:
+        return []
+    nets, current = [], None
+    for line in out.splitlines():
+        if re.match(r"^[a-z]", line):
+            current = line.split(":")[0].split(" ")[0]
+            if current == "lo":
+                current = None
+        elif current and "inet " in line:
+            ip = line.split("inet ", 1)[1].split(" ")[0]
+            nets.append({"iface": current, "ip": ip})
+            current = None
+    return nets
+
+
+def read_services() -> list[dict]:
+    svdir = os.path.join(PREFIX, "var", "service")
+    try:
+        names = sorted(n for n in os.listdir(svdir) if os.path.isdir(os.path.join(svdir, n)))
+    except OSError:
+        return []
+    services = []
+    for name in names:
+        code, out = run(["sv", "status", name], timeout=4)
+        state, pid, since = "unknown", None, None
+        match = re.match(r"(run|down|finish|once):\s+\S+:\s+(?:\(pid (\d+)\)\s+(\d+)s|.*normally up|.*not running)", out.strip())
+        if out.startswith("run:"):
+            state = "running"
+        elif out.startswith("down:"):
+            state = "stopped"
+        if match:
+            pid = int(match.group(2)) if match.group(2) else None
+            since = int(match.group(3)) if match.group(3) else None
+        services.append(
+            {
+                "name": name,
+                "state": state,
+                "pid": pid,
+                "up_seconds": since,
+                "supervised": True,
+                "raw": out.strip(),
+            }
+        )
+    return services
+
+
+def read_identity() -> dict:
+    def prop(key: str) -> str:
+        code, out = run(["getprop", key], timeout=3)
+        return out.strip() if code == 0 else ""
+
+    uname = os.uname()
+    return {
+        "model": prop("ro.product.model") or "unknown",
+        "android": prop("ro.build.version.release") or uname.release,
+        "kernel": uname.release,
+        "machine": uname.machine,
+        "hostname": uname.nodename,
+        "runtime": "Termux",
+    }
+
+
+def count_sessions() -> int:
+    """One sshd-session child of the main sshd daemon per connection."""
+    stats = {pid: proc_stat(pid) for pid in proc_pids()}
+    daemons = {pid for pid, st in stats.items() if st and st[0] == "sshd"}
+    return sum(
+        1
+        for st in stats.values()
+        if st and st[0] == "sshd-session" and st[3] in daemons
+    )
+
+
+def top_processes(limit: int = 6) -> list[dict]:
+    rows = []
+    for pid in proc_pids():
+        st = proc_stat(pid)
+        if not st:
+            continue
+        comm, _cpu, rss, _ppid = st
+        if rss <= 0:
+            continue
+        rows.append({"pid": pid, "name": comm, "rss": rss * os.sysconf("SC_PAGE_SIZE")})
+    rows.sort(key=lambda r: r["rss"], reverse=True)
+    return rows[:limit]
+
+
+class Collector:
+    """Samples the device on a fixed interval and keeps a short history."""
+
+    def __init__(self) -> None:
+        self.hz = calibrate_hz()
+        self.lock = threading.Lock()
+        self.history: deque[dict] = deque(maxlen=HISTORY)
+        self.snapshot: dict = {}
+        self._prev_cpu = self._total_cpu()
+        self._prev_at = time.monotonic()
+        self._identity = read_identity()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def _total_cpu(self) -> int:
+        total = 0
+        for pid in proc_pids():
+            st = proc_stat(pid)
+            if st:
+                total += st[1]
+        return total
+
+    def _loop(self) -> None:
+        while True:
+            try:
+                self._sample()
+            except Exception as exc:  # never let the sampler die
+                print(f"sample error: {exc}", file=sys.stderr, flush=True)
+            time.sleep(SAMPLE_INTERVAL)
+
+    def _sample(self) -> None:
+        now = time.monotonic()
+        jiffies = self._total_cpu()
+        delta_j = max(jiffies - self._prev_cpu, 0)
+        delta_t = max(now - self._prev_at, 0.001)
+        self._prev_cpu, self._prev_at = jiffies, now
+        # Only processes this account can read; Android hides the rest of procfs.
+        usage = min((delta_j / self.hz) / delta_t * 100.0, 100.0)
+
+        mem = read_meminfo()
+        cores = read_cores()
+        point = {"t": int(time.time()), "cpu": round(usage, 1), "mem": round(mem["used"] / max(mem["total"], 1) * 100, 1)}
+
+        snapshot = {
+            "identity": self._identity,
+            "uptime": int(time.clock_gettime(time.CLOCK_BOOTTIME)),
+            "boot_at": int(time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)),
+            "mem": mem,
+            "disk": read_disk(),
+            "cpu": {**cores, "usage": round(usage, 1), "processes": len(proc_pids())},
+            "services": read_services(),
+            "ssh_sessions": count_sessions(),
+            "net": read_net(),
+            "top": top_processes(),
+            "sampled_at": int(time.time()),
+        }
+        with self.lock:
+            self.snapshot = snapshot
+            self.history.append(point)
+
+    def get(self) -> dict:
+        with self.lock:
+            return {"snapshot": self.snapshot, "series": list(self.history)}
+
+
+# --- package store ---
+
+JOBS: deque[dict] = deque(maxlen=40)
+JOBS_LOCK = threading.Lock()
+
+_INSTALLED_CACHE: dict = {"at": 0.0, "names": set()}
+_SEARCH_CACHE: dict[str, tuple[float, list]] = {}
+
+
+def installed_names() -> set[str]:
+    now = time.time()
+    if now - _INSTALLED_CACHE["at"] > 60:
+        _INSTALLED_CACHE["names"] = {row["name"] for row in installed_packages()}
+        _INSTALLED_CACHE["at"] = now
+    return _INSTALLED_CACHE["names"]
+
+
+def installed_packages() -> list[dict]:
+    code, out = run(["dpkg-query", "-W", "-f=${Package}\t${Version}\t${Status}\n"], timeout=20)
+    rows = []
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        name, version, status = parts
+        if not status.endswith("installed"):
+            continue
+        if name.endswith(":arm64") or name.endswith(":all"):
+            name = name.split(":")[0]
+        rows.append({"name": name, "version": version, "installed": True})
+    rows.sort(key=lambda r: r["name"])
+    return rows
+
+
+def _mark_installed(rows: list[dict]) -> list[dict]:
+    names = installed_names()
+    for row in rows:
+        row["installed"] = row["name"] in names
+    return rows
+
+
+def search_packages(query: str) -> list[dict]:
+    query = query.strip()
+    cached = _SEARCH_CACHE.get(query)
+    if cached and time.time() - cached[0] < 300:
+        return cached[1]
+
+    if not query:
+        names = [name for name, _desc in FEATURED]
+        code, out = run(["apt-cache", "show"] + names, timeout=20)
+        described = {}
+        current = None
+        for line in out.splitlines():
+            if line.startswith("Package:"):
+                current = line.split(":", 1)[1].strip()
+            elif line.startswith("Description-en:") or line.startswith("Description:"):
+                if current and current not in described:
+                    described[current] = line.split(":", 1)[1].strip()
+        result = [
+            {"name": name, "description": described.get(name, desc), "featured": True}
+            for name, desc in FEATURED
+        ]
+        _SEARCH_CACHE[query] = (time.time(), result)
+        return result
+
+    if len(query) < 2:
+        return []
+    code, out = run(["apt-cache", "search", "--names-only", query], timeout=25)
+    rows = []
+    for line in out.splitlines():
+        name, _, description = line.partition(" - ")
+        name = name.strip()
+        if not name or not PKG_NAME.match(name):
+            continue
+        rows.append({"name": name, "description": description.strip()})
+        if len(rows) >= 40:
+            break
+    _SEARCH_CACHE[query] = (time.time(), rows)
+    return rows
+
+
+def start_job(kind: str, package: str) -> dict:
+    if not PKG_NAME.match(package):
+        raise ValueError("invalid package name")
+    job = {
+        "id": f"{int(time.time() * 1000)}",
+        "kind": kind,
+        "package": package,
+        "status": "running",
+        "started_at": int(time.time()),
+        "finished_at": None,
+        "log": [],
+    }
+    with JOBS_LOCK:
+        JOBS.appendleft(job)
+    threading.Thread(target=_run_job, args=(job,), daemon=True).start()
+    return job
+
+
+def _run_job(job: dict) -> None:
+    verb = "install" if job["kind"] == "install" else "uninstall"
+    env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
+    try:
+        proc = subprocess.Popen(
+            ["pkg", verb, "-y", job["package"]],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            env=env,
+        )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            line = line.rstrip()
+            if line:
+                job["log"].append(line)
+                if len(job["log"]) > 300:
+                    del job["log"][:100]
+        job["status"] = "done" if proc.wait() == 0 else "failed"
+    except OSError as exc:
+        job["log"].append(str(exc))
+        job["status"] = "failed"
+    job["finished_at"] = int(time.time())
+    _INSTALLED_CACHE["at"] = 0.0
+
+
+def jobs_snapshot() -> list[dict]:
+    with JOBS_LOCK:
+        return list(JOBS)
+
+
+# --- console: login shell over websocket (binary = terminal, text = control) ---
+
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+WS_MAX_INPUT = 1 << 20
+CONSOLE_SLOTS = threading.BoundedSemaphore(6)
+
+
+def console_shell() -> tuple[str, list[str]]:
+    """The user's login shell, with Termux as the fallback locations."""
+    shell = os.environ.get("SHELL") or ""
+    if not (os.path.isfile(shell) and os.access(shell, os.X_OK)):
+        shell = ""
+        for name in ("bash", "zsh", "fish", "sh"):
+            for base in (os.path.join(PREFIX, "bin"), "/bin", "/usr/bin"):
+                candidate = os.path.join(base, name)
+                if os.access(candidate, os.X_OK):
+                    shell = candidate
+                    break
+            if shell:
+                break
+    shell = shell or "/bin/sh"
+    argv = [shell, "-l"] if os.path.basename(shell) in {"bash", "zsh", "fish"} else [shell]
+    return shell, argv
+
+
+def ws_frame(opcode: int, payload: bytes) -> bytes:
+    head = bytes([0x80 | opcode])
+    size = len(payload)
+    if size < 126:
+        head += bytes([size])
+    elif size < 65536:
+        head += bytes([126]) + struct.pack("!H", size)
+    else:
+        head += bytes([127]) + struct.pack("!Q", size)
+    return head + payload
+
+
+def ws_read(rfile) -> tuple[int, bytes] | None:
+    head = rfile.read(2)
+    if len(head) < 2:
+        return None
+    opcode = head[0] & 0x0F
+    masked = bool(head[1] & 0x80)
+    size = head[1] & 0x7F
+    if size == 126:
+        size = struct.unpack("!H", rfile.read(2))[0]
+    elif size == 127:
+        size = struct.unpack("!Q", rfile.read(8))[0]
+    if size > WS_MAX_INPUT:
+        raise ValueError("frame too large")
+    mask = rfile.read(4) if masked else b""
+    payload = rfile.read(size) if size else b""
+    if len(payload) < size:
+        return None
+    if masked:
+        payload = bytes(byte ^ mask[index & 3] for index, byte in enumerate(payload))
+    return opcode, payload
+
+
+def reap(pid: int) -> None:
+    """Give the shell a moment to leave on SIGHUP, then insist."""
+    for _ in range(10):
+        try:
+            if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                return
+        except OSError:
+            return
+        time.sleep(0.03)
+    for sig in (signal.SIGHUP, signal.SIGKILL):
+        try:
+            os.killpg(pid, sig)
+        except OSError:
+            pass
+    try:
+        os.waitpid(pid, 0)
+    except OSError:
+        pass
+
+
+# --- http ---
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "pokettonode"
+    token: str | None = None
+
+    def log_message(self, fmt: str, *args) -> None:  # keep the console quiet
+        return
+
+    # helpers
+    def _json(self, payload, status: int = 200) -> None:
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _error(self, message: str, status: int = 400) -> None:
+        self._json({"error": message}, status)
+
+    def _authorised(self, query: dict) -> bool:
+        if not self.token:
+            return True
+        header = self.headers.get("X-Node-Token")
+        if header and header == self.token:
+            return True
+        cookie = self.headers.get("Cookie") or ""
+        for part in cookie.split(";"):
+            key, _, value = part.strip().partition("=")
+            if key in ("poketto_token", "pn_token") and value == self.token:  # pn_token: pre-rename cookie
+                return True
+        supplied = (query.get("token") or [None])[0]
+        return supplied == self.token
+
+    def _origin_ok(self) -> bool:
+        """Browsers always send Origin on a websocket; a foreign page must not
+        be able to open a shell on this host. Non-browser clients send none."""
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        host = (self.headers.get("Host") or "").lower()
+        try:
+            netloc = urlparse(origin).netloc.lower()
+        except ValueError:
+            return False
+        return bool(netloc) and netloc == host
+
+    def _console(self, query: dict) -> None:
+        if not self._authorised(query):
+            self._error("unauthorised", 401)
+            return
+        if not self._origin_ok():
+            self._error("cross-origin console", 403)
+            return
+        key = self.headers.get("Sec-WebSocket-Key")
+        if (self.headers.get("Upgrade") or "").lower() != "websocket" or not key:
+            self._error("websocket upgrade required", 426)
+            return
+        if not CONSOLE_SLOTS.acquire(blocking=False):
+            self._error("too many console sessions", 429)
+            return
+        try:
+            accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+            self.send_response(101, "Switching Protocols")
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", accept)
+            self.end_headers()
+            self._console_shell()
+        finally:
+            CONSOLE_SLOTS.release()
+
+    def _console_shell(self) -> None:
+        shell, argv = console_shell()
+        pid, fd = pty.fork()
+        if pid == 0:  # child: the pty is already its controlling terminal
+            try:
+                os.chdir(HOME)
+                os.execvpe(
+                    shell,
+                    argv,
+                    {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor"},
+                )
+            except OSError:
+                pass
+            os._exit(127)
+
+        os.set_blocking(fd, False)
+        sock = self.connection
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for name, value in (("TCP_KEEPIDLE", 30), ("TCP_KEEPINTVL", 10), ("TCP_KEEPCNT", 3)):
+            option = getattr(socket, name, None)
+            if option is not None:
+                try:
+                    sock.setsockopt(socket.IPPROTO_TCP, option, value)
+                except OSError:
+                    pass
+
+        stop = threading.Event()
+        write_lock = threading.Lock()
+
+        def send(opcode: int, payload: bytes) -> None:
+            try:
+                with write_lock:
+                    sock.sendall(ws_frame(opcode, payload))
+            except OSError:
+                stop.set()
+
+        def pump() -> None:
+            while not stop.is_set():
+                try:
+                    ready, _, _ = select.select([fd], [], [], 0.4)
+                except (OSError, ValueError):
+                    break
+                if not ready:
+                    continue
+                try:
+                    data = os.read(fd, 65536)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    data = b""
+                if not data:
+                    break
+                send(0x2, data)
+            send(0x1, json.dumps({"t": "exit"}).encode())
+            stop.set()
+
+        reader = threading.Thread(target=pump, daemon=True)
+        reader.start()
+        send(0x1, json.dumps({
+            "t": "ready",
+            "shell": os.path.basename(shell),
+            "pid": pid,
+            "cwd": HOME,
+        }).encode())
+
+        try:
+            while not stop.is_set():
+                frame = ws_read(self.rfile)
+                if frame is None:
+                    break
+                opcode, payload = frame
+                if opcode == 0x8:  # close
+                    break
+                if opcode == 0x9:  # ping
+                    send(0xA, payload)
+                    continue
+                if opcode == 0xA:
+                    continue
+                if opcode == 0x1:
+                    try:
+                        message = json.loads(payload or b"{}")
+                    except (ValueError, UnicodeDecodeError):
+                        continue
+                    if message.get("t") == "resize":
+                        try:
+                            cols = int(message.get("cols") or 0)
+                            rows = int(message.get("rows") or 0)
+                        except (TypeError, ValueError):
+                            continue
+                        if 0 < cols <= 500 and 0 < rows <= 200:
+                            try:
+                                fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+                            except OSError:
+                                break
+                    continue
+                if opcode in (0x2, 0x0) and payload:
+                    try:
+                        os.write(fd, payload)
+                    except OSError:
+                        break
+        except (ValueError, OSError):
+            pass
+        finally:
+            stop.set()
+            send(0x8, b"\x03\xe8")  # 1000 normal closure
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            reap(pid)
+
+    def _body(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if not length:
+            return {}
+        try:
+            return json.loads(self.rfile.read(length) or b"{}")
+        except json.JSONDecodeError:
+            return {}
+
+    # static files
+    def _serve_static(self, path: str, query: dict) -> None:
+        rel = path.lstrip("/") or "index.html"
+        if rel == "":
+            rel = "index.html"
+        target = os.path.normpath(os.path.join(WEB_ROOT, rel))
+        if not target.startswith(WEB_ROOT) or not os.path.isfile(target):
+            target = os.path.join(WEB_ROOT, "index.html")
+        ctype = {
+            ".html": "text/html; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".js": "text/javascript; charset=utf-8",
+            ".woff2": "font/woff2",
+            ".svg": "image/svg+xml",
+        }.get(os.path.splitext(target)[1], "application/octet-stream")
+        try:
+            with open(target, "rb") as fh:
+                body = fh.read()
+        except OSError:
+            self._error("not found", 404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        # No stale UI: markup/styles/scripts are never cached. Fonts are immutable.
+        ext = os.path.splitext(target)[1]
+        if ext == ".woff2":
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        elif ext in {".html", ".css", ".js"}:
+            self.send_header("Cache-Control", "no-store")
+        else:
+            self.send_header("Cache-Control", "no-cache")
+        if self.token and (query.get("token") or [None])[0] == self.token:
+            self.send_header("Set-Cookie", f"poketto_token={self.token}; Path=/; HttpOnly; SameSite=Lax")
+        self.end_headers()
+        self.wfile.write(body)
+
+    # routes
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        query = parse_qs(parsed.query)
+        path = parsed.path
+        if path == "/console/ws":
+            self._console(query)
+            return
+        if not path.startswith("/api/"):
+            self._serve_static(path, query)
+            return
+        if not self._authorised(query):
+            self._error("unauthorised", 401)
+            return
+        if path == "/api/overview":
+            self._json(COLLECTOR.get() if COLLECTOR else {})
+        elif path == "/api/services":
+            self._json({"services": read_services()})
+        elif path == "/api/store":
+            q = (query.get("q") or [""])[0]
+            if (query.get("filter") or [""])[0] == "installed":
+                self._json({"packages": installed_packages(), "installed": True})
+            else:
+                self._json({"packages": _mark_installed(search_packages(q)), "installed": False})
+        elif path == "/api/jobs":
+            self._json({"jobs": jobs_snapshot()})
+        elif path.startswith("/api/jobs/"):
+            job_id = path.rsplit("/", 1)[-1]
+            found = next((j for j in jobs_snapshot() if j["id"] == job_id), None)
+            if found is None:
+                self._error("unknown job", 404)
+            else:
+                self._json(found)
+        else:
+            self._error("unknown endpoint", 404)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        query = parse_qs(parsed.query)
+        if not self._authorised(query):
+            self._error("unauthorised", 401)
+            return
+        body = self._body()
+        path = parsed.path
+        try:
+            if path == "/api/services":
+                name = str(body.get("name", ""))
+                action = str(body.get("action", ""))
+                if action not in {"start", "stop", "restart"}:
+                    self._error("unknown action")
+                    return
+                if not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", name):
+                    self._error("invalid service name")
+                    return
+                verb = {"start": "up", "stop": "down", "restart": "restart"}[action]
+                code, out = run(["sv", verb, name], timeout=15)
+                self._json({"ok": code == 0, "output": out.strip(), "services": read_services()})
+            elif path == "/api/store":
+                action = str(body.get("action", "install"))
+                package = str(body.get("package", ""))
+                if action not in {"install", "remove"}:
+                    self._error("unknown action")
+                    return
+                job = start_job("install" if action == "install" else "remove", package)
+                self._json({"job": job}, 202)
+            else:
+                self._error("unknown endpoint", 404)
+        except ValueError as exc:
+            self._error(str(exc))
+
+
+COLLECTOR: Collector | None = None
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="pokettonode dashboard")
+    parser.add_argument("--port", type=int, default=8099)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--token", default=None, help="required when binding beyond localhost")
+    args = parser.parse_args()
+
+    if args.host not in {"127.0.0.1", "localhost", "::1"} and not args.token:
+        parser.error("refusing to bind beyond localhost without --token")
+
+    os.makedirs(STATE_DIR, exist_ok=True)
+    global COLLECTOR
+    COLLECTOR = Collector()
+    time.sleep(0.4)  # let the first sample land before serving
+
+    Handler.token = args.token
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    print(f"pokettonode on http://{args.host}:{args.port}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    main()
