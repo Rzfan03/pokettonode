@@ -41,6 +41,7 @@ const SETTINGS_DEFAULTS = {
   refresh: 2000,
   clock: "24",
   charts: "show",
+  alerts: "off",
   promos: "show",
   appLimit: 12,
   appCols: "auto",
@@ -171,6 +172,7 @@ function setSetting(key, raw) {
   if (key === "refresh" && state.route !== "config") route();
   if (key.startsWith("bg")) applyBackground();
   if (key === "mode" || key === "accent") refreshConsoleTheme();
+  if (key === "alerts" && raw === "on") requestAlertPermission();
 }
 
 /* ------------------------------------------------------------- background */
@@ -449,6 +451,7 @@ const IMPORT_KEYS = {
   refresh: [2000, 5000, 10000],
   clock: ["12", "24"],
   charts: ["show", "hide"],
+  alerts: ["on", "off"],
   promos: ["show", "hide"],
   appLimit: [6, 12, 16],
   appCols: ["auto", "4", "6"],
@@ -624,6 +627,73 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, settings.toast);
 }
+
+function notify(title, body) {
+  if ("Notification" in window && Notification.permission === "granted") {
+    try {
+      new Notification(title, { body });
+      return;
+    } catch { /* fall through to the in-page toast */ }
+  }
+  toast(`${title}: ${body}`);
+}
+
+function requestAlertPermission() {
+  if (!("Notification" in window)) {
+    toast("This browser does not support notifications.");
+    return;
+  }
+  if (Notification.permission === "granted") {
+    toast("Alerts on");
+    return;
+  }
+  Notification.requestPermission().then((permission) => {
+    if (permission === "granted") toast("Alerts on");
+    else {
+      settings.alerts = "off";
+      saveSettings();
+      paintSettings();
+      toast("Notifications were not granted.");
+    }
+  }).catch(() => {});
+}
+
+// While alerts are on, compare services/disk against the last poll and speak
+// up once when something crosses a threshold. Runs on every page.
+const alertState = { running: null, diskLow: false };
+
+async function watchAlerts() {
+  if (settings.alerts !== "on") {
+    alertState.running = null;
+    return;
+  }
+  let snap;
+  try {
+    snap = (await api("/api/overview")).snapshot;
+  } catch { return; }
+  if (!snap?.services) return;
+
+  const runningNow = new Set(snap.services.filter((s) => s.state === "running").map((s) => s.name));
+  if (alertState.running) {
+    for (const name of alertState.running) {
+      if (!runningNow.has(name)) notify("Service stopped", `${name} is no longer running`);
+    }
+  }
+  alertState.running = runningNow;
+  $("#nav-services").hidden = snap.services.length - runningNow.size === 0;
+
+  if (snap.disk?.total) {
+    const freePct = (snap.disk.free / snap.disk.total) * 100;
+    if (freePct < 10 && !alertState.diskLow) {
+      alertState.diskLow = true;
+      notify("Disk almost full", `${bytes(snap.disk.free)} free (${pct(freePct)}).`);
+    } else if (freePct >= 15) {
+      alertState.diskLow = false;
+    }
+  }
+}
+
+setInterval(watchAlerts, 10000);
 
 /* ---------------------------------------------------------------- routing */
 
