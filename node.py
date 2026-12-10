@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import base64
 import fcntl
+import getpass
 import hashlib
 import hmac
 import mimetypes
@@ -548,6 +549,90 @@ def list_files(rel: str) -> dict | None:
     }
 
 
+# --- accounts ---
+
+USERS_FILE = os.path.join(STATE_DIR, "users.json")
+PBKDF2_ITERATIONS = 310_000
+_users_cache: dict = {"at": 0.0, "users": []}
+
+
+def load_users() -> list[dict]:
+    """Users from disk, re-read only when the file changes."""
+    try:
+        mtime = os.path.getmtime(USERS_FILE)
+    except OSError:
+        return []
+    if mtime != _users_cache["at"]:
+        try:
+            with open(USERS_FILE, encoding="utf-8") as fh:
+                data = json.load(fh)
+            _users_cache["users"] = data.get("users", []) if isinstance(data, dict) else []
+        except (OSError, ValueError):
+            _users_cache["users"] = []
+        _users_cache["at"] = mtime
+    return _users_cache["users"]
+
+
+def has_users() -> bool:
+    return bool(load_users())
+
+
+def save_users(users: list[dict]) -> None:
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = USERS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"version": 1, "users": users}, fh, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, USERS_FILE)
+    _users_cache["at"] = os.path.getmtime(USERS_FILE)
+    _users_cache["users"] = users
+
+
+def make_user(username: str, password: str) -> dict:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, PBKDF2_ITERATIONS)
+    return {
+        "username": username,
+        "salt": salt.hex(),
+        "hash": digest.hex(),
+        "iterations": PBKDF2_ITERATIONS,
+        "created": int(time.time()),
+    }
+
+
+def check_password(user: dict, password: str) -> bool:
+    try:
+        salt = bytes.fromhex(user["salt"])
+        expected = bytes.fromhex(user["hash"])
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, int(user["iterations"]))
+    except (KeyError, ValueError):
+        return False
+    return hmac.compare_digest(digest, expected)
+
+
+def valid_username(name: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z0-9_.@-]{3,32}", name or ""))
+
+
+def create_user(username: str, password: str) -> tuple[bool, str]:
+    """Returns (ok, error). The first account may be created from the setup page."""
+    if not valid_username(username):
+        return False, "username must be 3-32 characters: letters, digits, . _ @ -"
+    if len(password or "") < 8:
+        return False, "password must be at least 8 characters"
+    users = load_users()
+    if any(u.get("username", "").lower() == username.lower() for u in users):
+        return False, "that username is taken"
+    users.append(make_user(username, password))
+    save_users(users)
+    return True, ""
+
+
+def find_user(username: str) -> dict | None:
+    name = (username or "").strip().lower()
+    return next((u for u in load_users() if u.get("username", "").lower() == name), None)
+
+
 # --- power ---
 
 WAKELOCK = {"active": False}
@@ -786,7 +871,7 @@ class Handler(BaseHTTPRequestHandler):
             return FAILED_LOGINS.get(self._client_ip(), {}).get("until", 0) > time.time()
 
     def _authorised(self, query: dict) -> bool:
-        if not self.token:
+        if not self.token and not has_users():
             return True
         presented = False
         header = self.headers.get("X-Node-Token")
@@ -829,7 +914,7 @@ class Handler(BaseHTTPRequestHandler):
         return bool(netloc) and netloc == host
 
     def _console(self, query: dict) -> None:
-        if self.token and self._login_limited():
+        if (self.token or has_users()) and self._login_limited():
             self._error("too many attempts, retry later", 429)
             return
         if not self._authorised(query):
@@ -982,14 +1067,14 @@ class Handler(BaseHTTPRequestHandler):
         if rel == "":
             rel = "index.html"
         pending_session = None
-        if self.token:
+        if self.token or has_users():
             supplied = (query.get("token") or [None])[0]
             if supplied is not None and self._token_ok(supplied):
                 pending_session = self._new_session()
                 self._record_success()
-            elif supplied is not None:
+            elif supplied is not None and self.token:
                 self._record_failure()
-            allowed = rel == "login.html" or rel.endswith((".css", ".woff2", ".js"))
+            allowed = rel in ("login.html", "setup.html") or rel.endswith((".css", ".woff2", ".js"))
             if not pending_session and not allowed and not self._session_valid(self._cookie("poketto_session")):
                 self.send_response(302)
                 self.send_header("Location", "/login.html")
@@ -1068,7 +1153,16 @@ class Handler(BaseHTTPRequestHandler):
         if not path.startswith("/api/"):
             self._serve_static(path, query)
             return
-        if self.token and self._login_limited():
+        if path == "/api/auth-info":
+            if not self.token and not has_users():
+                mode = "open"
+            elif has_users():
+                mode = "password"
+            else:
+                mode = "setup"
+            self._json({"mode": mode, "tokenFallback": bool(self.token)})
+            return
+        if (self.token or has_users()) and self._login_limited():
             self._error("too many attempts, retry later", 429)
             return
         if not self._authorised(query):
@@ -1119,22 +1213,42 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(parsed.query)
         body = self._body()
         path = parsed.path
-        if path == "/api/login":
-            if self.token and self._login_limited():
+        if path in ("/api/login", "/api/setup"):
+            if self._login_limited():
                 self._error("too many attempts, retry later", 429)
                 return
             if not self._origin_ok():
                 self._error("cross-origin login", 403)
                 return
-            if self._token_ok(body.get("token")):
+            if path == "/api/setup":
+                if has_users():
+                    self._error("an account already exists", 409)
+                    return
+                ok, message = create_user(str(body.get("username") or ""), str(body.get("password") or ""))
+                if not ok:
+                    self._error(message, 400)
+                    return
+                self._record_success()
+                sid = self._new_session()
+                self._json({"ok": True}, headers=[("Set-Cookie", self._session_cookie(sid))])
+                return
+            username = str(body.get("username") or "")
+            password = str(body.get("password") or "")
+            authed = False
+            if username and password:
+                user = find_user(username)
+                authed = bool(user and check_password(user, password))
+            if not authed and body.get("token"):
+                authed = self._token_ok(body.get("token"))
+            if authed:
                 self._record_success()
                 sid = self._new_session()
                 self._json({"ok": True}, headers=[("Set-Cookie", self._session_cookie(sid))])
             else:
                 self._record_failure()
-                self._error("wrong token", 401)
+                self._error("invalid credentials", 401)
             return
-        if self.token and self._login_limited():
+        if (self.token or has_users()) and self._login_limited():
             self._error("too many attempts, retry later", 429)
             return
         if not self._authorised(query):
@@ -1227,7 +1341,23 @@ def main() -> None:
     parser.add_argument("--token", default=None, help="required when binding beyond localhost")
     parser.add_argument("--tls-cert", default=None, help="TLS certificate PEM (needs --tls-key)")
     parser.add_argument("--tls-key", default=None, help="TLS private key PEM (needs --tls-cert)")
+    parser.add_argument("--create-user", default=None, metavar="USERNAME", help="create a login account, then exit")
     args = parser.parse_args()
+
+    if args.create_user:
+        name = args.create_user.strip()
+        if not valid_username(name):
+            parser.error("username must be 3-32 characters: letters, digits, . _ @ -")
+        password = getpass.getpass("Password: ")
+        if password != getpass.getpass("Confirm: "):
+            print("Passwords do not match.", file=sys.stderr)
+            sys.exit(1)
+        ok, message = create_user(name, password)
+        if not ok:
+            print(message, file=sys.stderr)
+            sys.exit(1)
+        print(f"created user {name}")
+        return
 
     if args.host not in {"127.0.0.1", "localhost", "::1"} and not args.token:
         parser.error("refusing to bind beyond localhost without --token")
