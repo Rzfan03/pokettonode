@@ -1300,6 +1300,22 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(parsed.query)
         body = self._body()
         path = parsed.path
+        if path == "/api/logout":
+            if not self._origin_ok():
+                self._error("cross-origin logout", 403)
+                return
+            sid = self._cookie("poketto_session")
+            if sid:
+                with AUTH_LOCK:
+                    SESSIONS.pop(sid, None)
+            secure = "; Secure" if isinstance(self.connection, ssl.SSLSocket) else ""
+            headers = [
+                ("Set-Cookie", f"poketto_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}"),
+                ("Set-Cookie", f"poketto_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}"),
+                ("Set-Cookie", f"pn_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}"),
+            ]
+            self._json({"ok": True}, headers=headers)
+            return
         if path in ("/api/login", "/api/setup"):
             if self._login_limited():
                 self._error("too many attempts, retry later", 429)
