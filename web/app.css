@@ -747,6 +747,12 @@ html[data-density="compact"] .tab { padding: 0 10px; }
   color: var(--outline);
 }
 
+/* custom shortcut form + list */
+.custom-list li { grid-template-columns: minmax(0, 1fr) auto; }
+.custom-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.custom-form .field { flex: 1 1 200px; min-width: 180px; max-width: none; }
+.custom-form .segmented button { padding: 0 11px; font-size: 12px; }
+
 /* the device table is the spec sheet: values in mono, aligned right */
 [data-view="config"] .kv .v {
   font-family: var(--mono);
