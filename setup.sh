@@ -214,7 +214,10 @@ if ! kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
   sleep 1
 fi
 
-if [ "$HTTPS" = 1 ]; then URL="https://$HOST:$PORT"; else URL="http://$HOST:$PORT"; fi
+# 0.0.0.0 is a bind address a browser cannot open; display loopback instead.
+URL_HOST="$HOST"
+[ "$HOST" = "0.0.0.0" ] && URL_HOST="127.0.0.1"
+if [ "$HTTPS" = 1 ]; then URL="https://$URL_HOST:$PORT"; else URL="http://$URL_HOST:$PORT"; fi
 attempt=0
 while [ $attempt -lt 10 ]; do
   if URL_CHECK="$URL" python3 -c '
