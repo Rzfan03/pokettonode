@@ -1296,7 +1296,24 @@ button.files__name:hover { text-decoration: underline; }
   min-height: 100dvh;
   padding: 20px;
 }
+.login-decor {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.login-decor i {
+  position: absolute;
+  color: var(--on-surface);
+  animation: login-float var(--t, 9s) ease-in-out var(--d, 0s) infinite alternate;
+}
+@keyframes login-float {
+  from { transform: translateY(6px) rotate(-3deg); }
+  to { transform: translateY(-8px) rotate(4deg); }
+}
 .login-wrap {
+  position: relative;
+  z-index: 1;
   width: min(100%, 360px);
   display: flex;
   flex-direction: column;
