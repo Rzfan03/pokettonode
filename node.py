@@ -13,6 +13,7 @@ import base64
 import fcntl
 import getpass
 import hashlib
+import http.client
 import hmac
 import mimetypes
 import json
@@ -32,6 +33,8 @@ import subprocess
 import sys
 import termios
 import threading
+import urllib.error
+import urllib.request
 import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -720,6 +723,105 @@ def find_user(username: str) -> dict | None:
     return next((u for u in load_users() if u.get("username", "").lower() == name), None)
 
 
+# --- chat proxy (free AI APIs, keys stay on the phone) ---
+
+CHAT_ENV_FILE = os.path.join(STATE_DIR, "chat.env")
+CHAT_CACHE: dict = {"at": 0.0, "openrouter": []}
+CHAT_ENV_KEYS = (
+    "OPENROUTER_API_KEY", "OPENROUTER_BASE_URL", "GROQ_API_KEY", "GOOGLE_AI_API_KEY",
+    "MISTRAL_API_KEY", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "OLLAMA_BASE_URL",
+)
+
+
+def chat_env() -> dict:
+    """API keys from chat.env, overridden by real environment variables."""
+    vals: dict[str, str] = {}
+    try:
+        with open(CHAT_ENV_FILE, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                vals[key.strip()] = value.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    for key in CHAT_ENV_KEYS:
+        if os.environ.get(key):
+            vals[key] = os.environ[key]
+    return vals
+
+
+def _get_json(url: str, timeout: float = 8.0):
+    request = urllib.request.Request(url, headers={"Accept": "application/json"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8", "replace"))
+
+
+def openrouter_models(env: dict) -> list[dict]:
+    base = env.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+    now = time.time()
+    if CHAT_CACHE["openrouter"] and now - CHAT_CACHE["at"] < 600 and env.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/") == base:
+        return CHAT_CACHE["openrouter"]
+    models = []
+    try:
+        data = _get_json(base + "/models").get("data", [])
+        for m in data:
+            if str(m.get("id", "")).endswith(":free"):
+                models.append({"id": m["id"], "label": m.get("name") or m["id"]})
+    except Exception:
+        models = []
+    CHAT_CACHE["at"] = now
+    CHAT_CACHE["openrouter"] = models
+    return models
+
+
+def chat_providers() -> list[dict]:
+    """Configured providers only; each entry keeps its key server-side."""
+    env = chat_env()
+    out: list[dict] = []
+
+    def add(pid, label, base, models, key=None):
+        if models:
+            out.append({"id": pid, "label": label, "base_url": base.rstrip("/"), "key": key, "models": models})
+
+    if env.get("OPENROUTER_API_KEY") or env.get("OPENROUTER_BASE_URL"):
+        add("openrouter", "OpenRouter (free)", env.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+            openrouter_models(env), env.get("OPENROUTER_API_KEY"))
+    if env.get("GROQ_API_KEY"):
+        add("groq", "Groq", "https://api.groq.com/openai/v1", [
+            {"id": "llama-3.3-70b-versatile", "label": "Llama 3.3 70B"},
+            {"id": "llama-3.1-8b-instant", "label": "Llama 3.1 8B instant"},
+            {"id": "qwen-qwq-32b", "label": "Qwen QwQ 32B"},
+        ], env["GROQ_API_KEY"])
+    if env.get("GOOGLE_AI_API_KEY"):
+        add("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", [
+            {"id": "gemini-2.5-flash-lite", "label": "Gemini 2.5 Flash-Lite"},
+            {"id": "gemini-2.5-flash", "label": "Gemini 2.5 Flash"},
+            {"id": "gemini-2.0-flash", "label": "Gemini 2.0 Flash"},
+        ], env["GOOGLE_AI_API_KEY"])
+    if env.get("MISTRAL_API_KEY"):
+        add("mistral", "Mistral", "https://api.mistral.ai/v1", [
+            {"id": "mistral-small-latest", "label": "Mistral Small"},
+            {"id": "ministral-8b-latest", "label": "Ministral 8B"},
+            {"id": "codestral-latest", "label": "Codestral"},
+        ], env["MISTRAL_API_KEY"])
+    if env.get("CLOUDFLARE_API_TOKEN") and env.get("CLOUDFLARE_ACCOUNT_ID"):
+        add("workersai", "Cloudflare Workers AI",
+            f"https://api.cloudflare.com/client/v4/accounts/{env['CLOUDFLARE_ACCOUNT_ID']}/ai/v1", [
+                {"id": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "label": "Llama 3.3 70B (Workers AI)"},
+                {"id": "@cf/qwen/qwen2.5-coder-32b-instruct", "label": "Qwen2.5 Coder 32B (Workers AI)"},
+            ], env["CLOUDFLARE_API_TOKEN"])
+    ollama_base = env.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1").rstrip("/")
+    try:
+        data = _get_json(ollama_base + "/models", timeout=1.5).get("data", [])
+        add("ollama", "Ollama (this phone)", ollama_base,
+            [{"id": m["id"], "label": m["id"]} for m in data if m.get("id")])
+    except Exception:
+        pass
+    return out
+
+
 # --- power ---
 
 WAKELOCK = {"active": False}
@@ -1139,6 +1241,65 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             reap(pid)
 
+    def _chat(self, body: dict) -> None:
+        pid = str(body.get("provider") or "")
+        model = str(body.get("model") or "")
+        provider = next((p for p in chat_providers() if p["id"] == pid), None)
+        if provider is None:
+            self._error("unknown provider", 400)
+            return
+        if model not in [m["id"] for m in provider["models"]]:
+            self._error("unknown model", 400)
+            return
+        raw = body.get("messages")
+        if not isinstance(raw, list) or not raw or len(raw) > 100:
+            self._error("messages required", 400)
+            return
+        clean = [
+            {"role": m.get("role") if m.get("role") in ("system", "user", "assistant") else "user",
+             "content": str(m.get("content") or "")}
+            for m in raw if isinstance(m, dict) and m.get("content")
+        ]
+        if not clean:
+            self._error("messages required", 400)
+            return
+        parsed = urlparse(provider["base_url"])
+        path = (parsed.path or "").rstrip("/") + "/chat/completions"
+        payload = json.dumps({"model": model, "messages": clean, "stream": True}).encode()
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+        if provider.get("key"):
+            headers["Authorization"] = f"Bearer {provider['key']}"
+        conn_class = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+        conn = conn_class(parsed.hostname, parsed.port, timeout=120)
+        try:
+            conn.request("POST", path, payload, headers)
+            response = conn.getresponse()
+        except Exception as exc:
+            conn.close()
+            self._error(f"provider unreachable: {exc}", 502)
+            return
+        if response.status != 200:
+            snippet = response.read(2000).decode("utf-8", "replace").strip()
+            conn.close()
+            self._error(f"provider returned {response.status}: {snippet[:200]}", 502)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self._security_headers()
+        self.end_headers()
+        try:
+            while True:
+                chunk = response.read1(4096) if hasattr(response, "read1") else response.read(4096)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            conn.close()
+
     def _body(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
         if not length:
@@ -1255,7 +1416,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorised(query):
             self._error("unauthorised", 401)
             return
-        if path == "/api/overview":
+        if path == "/api/chat/providers":
+            self._json({"providers": [
+                {"id": p["id"], "label": p["label"], "models": p["models"]} for p in chat_providers()
+            ]})
+        elif path == "/api/overview":
             self._json(COLLECTOR.get() if COLLECTOR else {})
         elif path == "/api/power":
             self._json(power_payload())
@@ -1358,7 +1523,9 @@ class Handler(BaseHTTPRequestHandler):
             self._error("unauthorised", 401)
             return
         try:
-            if path == "/api/services":
+            if path == "/api/chat":
+                self._chat(body)
+            elif path == "/api/services":
                 name = str(body.get("name", ""))
                 action = str(body.get("action", ""))
                 if action not in {"start", "stop", "restart"}:
