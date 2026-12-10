@@ -62,7 +62,28 @@ const SETTINGS_DEFAULTS = {
   bgLoop: "on",
   bgMime: "",
   bgName: "",
+  customApps: [],
 };
+
+const CUSTOM_ICONS = [
+  "fa-solid fa-link", "fa-solid fa-globe", "fa-solid fa-terminal",
+  "fa-solid fa-folder-open", "fa-solid fa-server", "fa-solid fa-chart-line",
+];
+
+function cleanCustomApps(input) {
+  if (!Array.isArray(input)) return [];
+  const out = [];
+  for (const item of input) {
+    if (!item || typeof item !== "object") continue;
+    const label = String(item.label || "").trim().slice(0, 40);
+    let url;
+    try { url = new URL(String(item.url || "")); } catch { continue; }
+    if (!label || !["http:", "https:"].includes(url.protocol)) continue;
+    out.push({ label, url: url.href, icon: CUSTOM_ICONS.includes(item.icon) ? item.icon : CUSTOM_ICONS[0] });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
 
 function clamp(value, min, max) {
   const number = Number(value);
@@ -91,6 +112,7 @@ const settings = (() => {
   merged.bgOverlay = clamp(merged.bgOverlay, 0, 80);
   merged.bgBlur = clamp(merged.bgBlur, 0, 24);
   merged.bgBrightness = clamp(merged.bgBrightness, 50, 130);
+  merged.customApps = cleanCustomApps(stored.customApps);
   if (legacy) { // one-time move from the old app name; then drop the old key
     try {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
@@ -158,6 +180,7 @@ function paintSettings() {
     if (output) output.textContent = rangeLabel(group.dataset.range, settings[group.dataset.range]);
   });
   renderWidgets();
+  renderCustomApps();
   paintBackgroundMeta();
 }
 
@@ -382,6 +405,58 @@ function renderWidgets() {
     </li>`).join("");
 }
 
+function renderCustomApps() {
+  const list = $("#cfg-custom");
+  if (!list) return;
+  const apps = settings.customApps || [];
+  list.innerHTML = apps.length ? apps.map((a, index) => `
+    <li>
+      <span class="widgets__name">${esc(a.label)}</span>
+      <button class="icon-btn" type="button" data-del="${index}" aria-label="Remove ${esc(a.label)}"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
+    </li>`).join("") : `<li><span class="widgets__name">No shortcuts yet.</span></li>`;
+}
+
+let customIcon = CUSTOM_ICONS[0];
+
+$$("[data-custom-icon]").forEach((button) => {
+  button.addEventListener("click", () => {
+    customIcon = button.dataset.customIcon;
+    $$("[data-custom-icon]").forEach((b) => b.setAttribute("aria-selected", String(b === button)));
+  });
+});
+
+$("#cfg-custom-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if ((settings.customApps || []).length >= 12) {
+    toast("Shortcut limit is 12.");
+    return;
+  }
+  const urlInput = $("#cfg-custom-url");
+  const labelInput = $("#cfg-custom-label");
+  const [app] = cleanCustomApps([{ label: labelInput.value, url: urlInput.value, icon: customIcon }]);
+  if (!app) {
+    toast("Enter a label and an http(s) URL.");
+    return;
+  }
+  settings.customApps = [...(settings.customApps || []), app];
+  saveSettings();
+  renderCustomApps();
+  renderHomeApps();
+  urlInput.value = "";
+  labelInput.value = "";
+  urlInput.focus();
+  toast("Shortcut added.");
+});
+
+$("#cfg-custom")?.addEventListener("click", (event) => {
+  const del = event.target.closest("[data-del]");
+  if (!del) return;
+  settings.customApps.splice(Number(del.dataset.del), 1);
+  saveSettings();
+  renderCustomApps();
+  renderHomeApps();
+});
+
 $("#cfg-widgets")?.addEventListener("click", (event) => {
   const move = event.target.closest("[data-move]");
   if (move) {
@@ -488,6 +563,7 @@ function sanitiseSettings(input) {
     });
     if (Object.keys(widgets).length) clean.widgets = widgets;
   }
+  if ("customApps" in input) clean.customApps = cleanCustomApps(input.customApps);
   if (Array.isArray(input.order)) {
     const order = [...new Set(input.order.filter((key) => WIDGET_ORDER.includes(key)))];
     if (order.length) clean.order = [...order, ...WIDGET_ORDER.filter((key) => !order.includes(key))];
@@ -1142,17 +1218,19 @@ async function loadHomeApps() {
 }
 
 function renderHomeApps() {
-  if (!state.installed) return;
+  const customAll = settings.customApps || [];
+  if (!state.installed && !customAll.length) return;
   const query = $("#home-q")?.value.trim().toLowerCase() ?? "";
-  const all = state.installed;
+  const all = state.installed || [];
   const matches = query ? all.filter((pkg) => pkg.name.includes(query)) : all;
+  const customMatches = query ? customAll.filter((a) => a.label.toLowerCase().includes(query)) : customAll;
   // the trailing "All packages" tile is part of the row count, so every row stays full
   const shown = query ? matches : matches.slice(0, Math.max(1, settings.appLimit - 1));
 
-  $("#home-count").textContent = query
+  $("#home-count").textContent = (query
     ? `${matches.length} of ${all.length}`
-    : `${all.length} installed`;
-  $("#home-empty").hidden = matches.length > 0 || !query;
+    : `${all.length} installed`) + (customAll.length ? ` · ${customAll.length} shortcuts` : "");
+  $("#home-empty").hidden = matches.length > 0 || customMatches.length > 0 || !query;
 
   $("#home-apps").innerHTML = shown.map((pkg) => `
     <li class="app">
@@ -1160,6 +1238,13 @@ function renderHomeApps() {
         <span class="app__icon"><i class="${pkg.icon}" aria-hidden="true"></i></span>
         <span class="app__name">${esc(pkg.name)}</span>
         <span class="app__meta">${esc(pkg.version || "installed")}</span>
+      </a>
+    </li>`).join("") + customMatches.map((a) => `
+    <li class="app">
+      <a class="app__tile" href="${esc(a.url)}" target="_blank" rel="noopener">
+        <span class="app__icon"><i class="${esc(a.icon)}" aria-hidden="true"></i></span>
+        <span class="app__name">${esc(a.label)}</span>
+        <span class="app__meta">${esc((() => { try { return new URL(a.url).hostname; } catch { return a.url; } })())}</span>
       </a>
     </li>`).join("") + (query ? "" : `
     <li class="app">
@@ -1311,6 +1396,7 @@ $("#cfg-reset")?.addEventListener("click", async () => {
   Object.assign(settings, SETTINGS_DEFAULTS);
   settings.widgets = { ...SETTINGS_DEFAULTS.widgets };
   settings.order = [...WIDGET_ORDER];
+  settings.customApps = [...SETTINGS_DEFAULTS.customApps];
   applySettings();
   saveSettings();
   paintSettings();
