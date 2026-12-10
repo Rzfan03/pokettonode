@@ -42,6 +42,9 @@ shown empty, not guessed.
   a tail viewer for the server and SSH logs.
 - **Console** — a real login shell (bash/zsh/fish/sh) in the browser via
   xterm.js + websocket, multi-tab (up to 6 sessions), resizing with the window.
+- **Chat** — multi-session chatbot over free AI APIs (OpenRouter, Groq,
+  Gemini, Mistral, Cloudflare Workers AI, or a local Ollama). Keys stay on
+  the server in `~/.local/state/pokettonode/chat.env`; replies stream.
 - **Files** — read-only browser for `$HOME` with downloads. Paths are confined
   to your home directory; the same caution as the Console applies.
 - **Configuration** — Material 3 light/dark/system themes, accent color,
@@ -166,6 +169,11 @@ Store). Only run an installer script you trust — read it first with
   switch, **×** to close it. Each tab is a real login session — a process
   running in one tab does not stop when you switch away. **New session**
   restarts the active tab.
+- **Chat**: pick a provider and model, then message. Sessions are tabs
+  (up to 8) kept in this browser. Configure providers server-side in
+  `~/.local/state/pokettonode/chat.env` (e.g. `OPENROUTER_API_KEY=...`,
+  `GROQ_API_KEY=...`, `GOOGLE_AI_API_KEY=...`), then restart the server.
+  Keys are never sent to the browser.
 - **Store**: searches under 2 characters show featured packages. Installs and
   removals run as jobs; follow them on the job card or the Activity page.
 - **Configuration**: every preference lives only in the browser you are using
