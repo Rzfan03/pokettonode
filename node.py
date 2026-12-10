@@ -687,7 +687,7 @@ def reap(pid: int) -> None:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "pokettonode"
+    server_version = "pokettonode/1.1.0"
     token: str | None = None
 
     def log_message(self, fmt: str, *args) -> None:  # keep the console quiet

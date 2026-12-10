@@ -20,6 +20,7 @@ const state = {
 /* --------------------------------------------------------------- settings */
 
 // Preferences live in this browser only; they never change device data.
+const APP_VERSION = "1.1.0";
 const SETTINGS_KEY = "pokettonode.settings";
 const WIDGET_ORDER = ["clock", "perf", "storage", "net"];
 const WIDGET_LABEL = { clock: "Clock and date", perf: "Performance", storage: "Storage", net: "Network" };
@@ -1566,6 +1567,7 @@ async function loadConfig() {
     ["Storage free", bytes(snap.disk.free)],
     ["Samples held", `${data.series.length} · ${settings.refresh / 1000} s poll`],
     ["SSH sessions", String(snap.ssh_sessions)],
+    ["Version", `PokettoNode ${APP_VERSION}`],
     ["Theme", `${resolvedMode()} · ${settings.accent}`],
     ["Background", settings.bgSource === "custom" && settings.bgMime ? (settings.bgName || "custom media") : "default"],
   ]);

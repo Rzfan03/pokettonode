@@ -6,6 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/Version-1.1.0-2EA44F" alt="Version 1.1.0">
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/Platform-Termux%20%7C%20Linux-24292f" alt="Platform: Termux / Linux">
   <img src="https://img.shields.io/badge/Dependencies-none%20(stdlib%20only)-2EA44F" alt="Dependencies: none">
