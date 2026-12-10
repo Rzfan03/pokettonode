@@ -78,6 +78,7 @@ PORT=8100 ./setup.sh                  # different port
 ./setup.sh --no-start                 # only check/install, do not start
 ./setup.sh --stop                     # stop the server
 HOST=0.0.0.0 TOKEN=your-long-secret ./setup.sh   # LAN access (token required)
+./setup.sh --online                         # LAN-ready in one go: generated token (.token) + HTTPS
 ./setup.sh --boot                         # Termux:Boot auto-start on boot (needs the Termux:Boot app)
 ```
 
@@ -148,17 +149,42 @@ dashboard still works.
 
 ## Security
 
-- Binds to `127.0.0.1` by default; binding to a LAN or the internet is refused
-  without `--token`.
-- The console is sensitive: the websocket only upgrades for an Origin matching
-  the Host, it is capped at 6 concurrent sessions, and each shell is the login
-  shell of the user running the server.
-- `GET /api/files` and downloads under it cannot leave `$HOME` (symlinks and
-  `..` escapes are rejected), and downloads are capped at 64 MB.
-- The API (`/api/*`) rejects unauthenticated requests when a token is set.
-- Wallpaper and preferences are never sent to the server.
+PokettoNode gives whoever can sign in a login shell on your phone, so treat
+the token like a password.
 
-Treat the token like a password: long, random, and never shared.
+- **Local by default.** The server binds to `127.0.0.1`. Binding anywhere
+  else requires a token, and browsers are sent to a login page first.
+- **Sessions, not master tokens.** Signing in (or opening `?token=...` once)
+  issues a random session cookie (7 days, HttpOnly, `Secure` under HTTPS).
+  The master token itself is never stored in a cookie. Comparisons are
+  constant-time, and 5 wrong attempts from one IP lock logins for 60 seconds.
+- **Responses are locked down**: a Content-Security-Policy, `nosniff`,
+  `no-referrer` (so the token never leaks via referral headers), and
+  frame-blocking headers are sent on every reply.
+- **Files stay home.** The file browser and downloads cannot leave `$HOME`
+  (`..` and symlink escapes are rejected; downloads capped at 64 MB).
+- The API (`/api/*`, console websocket included) requires the session, the
+  `X-Node-Token` header, or the token query when a token is set.
+
+### Putting it online
+
+The server speaks HTTPS when given `--tls-cert/--tls-key`. The easiest safe
+setup on your own network is one command:
+
+```bash
+./setup.sh --online
+```
+
+That binds `0.0.0.0`, reuses or generates a random token in `.token`
+(mode 600, printed once), and generates a self-signed certificate under
+`~/.local/state/pokettonode/tls/`. Expect one browser warning for the
+self-signed cert — it encrypts the traffic but does not prove identity.
+
+For anything beyond your trusted LAN, do not port-forward this server.
+Put it behind a private network instead — Tailscale, WireGuard, an SSH
+tunnel (`ssh -L 8099:127.0.0.1:8099 ...`), or a tunnel like Cloudflare
+Tunnel — and keep the bind on `127.0.0.1`. A token sent over plain HTTP on
+a shared network can be sniffed by anyone on that network.
 
 ## Architecture
 
