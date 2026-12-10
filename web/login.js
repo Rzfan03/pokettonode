@@ -1,7 +1,23 @@
+const tokenInput = document.querySelector("#login-token");
+const loginError = document.querySelector("#login-error");
+
+document.querySelector("#login-host").textContent = location.host;
+
+const eye = document.querySelector("#login-eye");
+eye.addEventListener("click", () => {
+  const showing = tokenInput.type === "text";
+  tokenInput.type = showing ? "password" : "text";
+  eye.setAttribute("aria-pressed", String(!showing));
+  eye.setAttribute("aria-label", showing ? "Show token" : "Hide token");
+  eye.querySelector("i").className = showing ? "fa-solid fa-eye" : "fa-solid fa-eye-slash";
+  tokenInput.focus();
+});
+
+tokenInput.addEventListener("input", () => { loginError.hidden = true; });
+
 document.querySelector("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const token = document.querySelector("#login-token").value;
-  const error = document.querySelector("#login-error");
+  const token = tokenInput.value;
   try {
     const response = await fetch("/api/login", {
       method: "POST",
@@ -12,7 +28,7 @@ document.querySelector("#login-form").addEventListener("submit", async (event) =
     const next = new URLSearchParams(location.search).get("next");
     location.href = next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
   } catch {
-    error.hidden = false;
-    document.querySelector("#login-token").select();
+    loginError.hidden = false;
+    tokenInput.select();
   }
 });
