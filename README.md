@@ -2,7 +2,7 @@
 
 # PokettoNode （ポケットノード）
 
-**Dashboard monitoring, package manager, dan console untuk HP Android yang dijadikan homeserver (Termux, Python stdlib).**
+**Monitoring dashboard, package manager, and console for an old Android phone turned homeserver (Termux, Python stdlib).**
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
@@ -13,211 +13,213 @@
 
 </div>
 
-PokettoNode mengubah HP Android lama (atau server Linux kecil mana pun) menjadi
-node rumah yang bisa dipantau dan dikendalikan dari browser: status device
-secara real-time, start/stop service, install/uninstall paket Termux, dan
-**terminal sungguhan langsung dari browser** — tanpa harus memegang HP-nya.
+PokettoNode turns an old Android phone (or any small Linux server) into a home
+node you can monitor and control from the browser: real-time device status,
+start/stop services, install/remove Termux packages, and a **real terminal
+right in the browser** — without picking the phone up.
 
-Semua angka yang ditampilkan dibaca dari device itu sendiri (`/proc`, sysfs,
-`sv`, `dpkg`/`apt`). Tidak ada data karangan: nilai yang memang tidak bisa
-dibaca Android ditampilkan kosong, bukan ditebak.
+Every number it shows is read from the device itself (`/proc`, sysfs, `sv`,
+`dpkg`/`apt`). Nothing is made up: values Android does not let apps read are
+shown empty, not guessed.
 
-![Overview desktop](docs/screenshots/overview-desktop.png)
+![Overview on desktop](docs/screenshots/overview-desktop.png)
 
-![Overview mobile](docs/screenshots/overview-mobile.png)
+![Overview on mobile](docs/screenshots/overview-mobile.png)
 
-Console multi-tab dari browser yang sama:
+The multi-tab console, in the same UI:
 
-![Console desktop](docs/screenshots/console-desktop.png)
+![Console on desktop](docs/screenshots/console-desktop.png)
 
-## Fitur
+## Features
 
-- **Overview** — jam, ring CPU/RAM, storage, lalu lintas jaringan, dan grid
-  launcher aplikasi yang terpasang. Widget bisa diurutkan dan disembunyikan.
-- **System** — detail device: model, Android, kernel, memori, disk, core,
-  jaringan, dan grafik historis (sampel tiap 2 detik, 6 menit terakhir).
-- **Services** — daftar service runit (`sv`) dengan kontrol start/stop/restart.
-- **Store** — cari, install, dan hapus paket Termux (`pkg`), lengkap dengan
-  log job yang bisa diikuti di halaman Activity.
-- **Activity** — riwayat job install/uninstall sesi ini beserta output-nya.
-- **Console** — shell login asli (bash/zsh/fish/sh) di browser berbasis
-  xterm.js + websocket, multi-tab (maks. 6 sesi), resize mengikuti jendela.
-- **Configuration** — tema Material 3 terang/gelap/sistem, aksen warna,
-  wallpaper gambar/video/GIF (disimpan lokal di browser), kepadatan, sudut,
-  urutan widget, dan backup/restore pengaturan (JSON, tervalidasi sebelum
-  diterapkan).
+- **Overview** — clock, CPU/RAM rings, storage, network traffic, and a grid of
+  installed launchable apps. Widgets can be reordered and hidden.
+- **System** — device details: model, Android version, kernel, memory, disk,
+  cores, network, and history charts (sampled every 2 s, last 6 minutes).
+- **Services** — runit services (`sv`) with start/stop/restart controls.
+- **Store** — search, install, and remove Termux packages (`pkg`), with a job
+  log you can follow on the Activity page.
+- **Activity** — this session's install/remove jobs and their output.
+- **Console** — a real login shell (bash/zsh/fish/sh) in the browser via
+  xterm.js + websocket, multi-tab (up to 6 sessions), resizing with the window.
+- **Configuration** — Material 3 light/dark/system themes, accent color,
+  image/video/GIF wallpaper (stored locally in the browser), density, corner
+  radius, widget order, and validated settings backup/restore (JSON).
 
 ## Quick start
 
-Yang dibutuhkan hanya **Python 3.10+**. Tidak ada `npm install`, tidak ada
-build step, tidak ada dependensi pip — server memakai stdlib saja.
+All you need is **Python 3.10+**. No `npm install`, no build step, no pip
+packages — the server uses only the standard library.
 
-### Cara 1 — setup.sh (disarankan)
+### Option 1 — setup.sh (recommended)
 
 ```bash
-git clone https://github.com/<user>/pokettonode.git
+git clone https://github.com/Rzfan03/pokettonode.git
 cd pokettonode
 chmod +x setup.sh
 ./setup.sh
 ```
 
-Script akan: memeriksa/memasang Python 3.10+, memvalidasi file, menghentikan
-instance lama dari direktori yang sama (idempoten), lalu menjalankan server
-dan mengeceknya sampai menjawab HTTP 200. Terakhir ia mencetak URL-nya.
+The script checks/installs Python 3.10+, validates the files, stops any
+previous instance from the same directory (idempotent), starts the server,
+and waits until it answers HTTP 200. It then prints the URL.
 
-Lalu buka di browser device yang sama:
+Then open it in a browser on the same device:
 
 ```
 http://127.0.0.1:8099
 ```
 
-Opsi:
+Options:
 
 ```bash
-PORT=8100 ./setup.sh                  # port lain
-./setup.sh --no-start                 # hanya periksa/install, tidak menjalankan
-./setup.sh --stop                     # hentikan server
-HOST=0.0.0.0 TOKEN=rahasia-panjang ./setup.sh   # akses dari LAN (token wajib)
+PORT=8100 ./setup.sh                  # different port
+./setup.sh --no-start                 # only check/install, do not start
+./setup.sh --stop                     # stop the server
+HOST=0.0.0.0 TOKEN=your-long-secret ./setup.sh   # LAN access (token required)
 ```
 
-### Cara 2 — manual
+### Option 2 — manual
 
 ```bash
 python3 node.py --port 8099
-# atau, agar tetap hidup setelah terminal ditutup:
+# or, to keep it alive after the terminal closes:
 setsid python3 node.py --port 8099 > server.log 2>&1 < /dev/null &
 echo $! > server.pid
 ```
 
-Di HP/Android mulailah dari [Termux](https://termux.dev), lalu jalankan dua
-perintah di atas di dalam Termux. Buka URL di browser HP yang sama.
+On Android, start from [Termux](https://termux.dev), then run the two commands
+above inside Termux. Open the URL in the browser on the same phone.
 
-### Akses dari perangkat lain (LAN / hotspot)
+### Access from other devices (LAN / hotspot)
 
-Server secara default hanya bind ke `127.0.0.1`. Untuk dibuka dari laptop di
-jaringan yang sama, token **wajib** dipakai:
-
-```bash
-HOST=0.0.0.0 TOKEN=ganti-dengan-rahasia-panjang ./setup.sh
-# buka: http://<ip-hp-di-lan>:8099/?token=ganti-dengan-rahasia-panjang
-```
-
-Atau tanpa membuka port LAN sama sekali, buat tunnel SSH dari laptop:
+By default the server binds to `127.0.0.1` only. To open it from a laptop on
+the same network, a token is **required**:
 
 ```bash
-ssh -L 8099:127.0.0.1:8099 <user>@<ip-hp>
-# lalu buka http://127.0.0.1:8099 di laptop
+HOST=0.0.0.0 TOKEN=replace-with-a-long-secret ./setup.sh
+# open: http://<phone-ip-on-the-lan>:8099/?token=replace-with-a-long-secret
 ```
 
-> Jangan expose port ini langsung ke internet. Token dikirim sebagai query
-> saat login pertama lalu disimpan sebagai cookie HttpOnly, tetapi trafiknya
-> tetap tidak terenkripsi tanpa HTTPS/reverse proxy.
+Or skip opening a LAN port entirely and tunnel over SSH from your laptop:
 
-## Penggunaan
+```bash
+ssh -L 8099:127.0.0.1:8099 <user>@<phone-ip>
+# then open http://127.0.0.1:8099 on the laptop
+```
 
-- **Navigasi**: Overview, System, Services, Store, Activity, Console adalah
-  tab utama; ikon gear membuka Configuration. Di HP navigasi menjadi dock
-  melayang di bawah (ikon saja).
-- **Console**: tekan **+** untuk menambah sesi shell (maks. 6), klik tab untuk
-  berpindah, **×** untuk menutup. Tiap tab adalah sesi login sungguhan —
-  proses yang berjalan di satu tab tidak ikut berhenti saat pindah tab.
-  Tombol **New session** me-restart sesi aktif.
-- **Store**: pencarian `< 2` karakter menampilkan paket unggulan. Install/
-  hapus berjalan sebagai job; pantau di kartu job atau halaman Activity.
-- **Configuration**: semua preferensi hanya tersimpan di browser yang sedang
-  dipakai (localStorage; wallpaper di IndexedDB, maks. 12 MB) — bukan di
-  server. Export menghasilkan JSON untuk dipindah ke browser lain; Import
-  memvalidasi dan menampilkan ringkasan sebelum diterapkan.
+> Never expose this port directly to the internet. The token is sent as a
+> query string on first login and then stored as an HttpOnly cookie, but the
+> traffic itself is still unencrypted without HTTPS / a reverse proxy.
 
-## Konfigurasi server
+## Usage
 
-| Flag | Default | Keterangan |
+- **Navigation**: Overview, System, Services, Store, Activity, and Console are
+  the main tabs; the gear icon opens Configuration. On phones the navigation
+  becomes a floating bottom dock (icons only).
+- **Console**: press **+** to add a shell session (max. 6), click a tab to
+  switch, **×** to close it. Each tab is a real login session — a process
+  running in one tab does not stop when you switch away. **New session**
+  restarts the active tab.
+- **Store**: searches under 2 characters show featured packages. Installs and
+  removals run as jobs; follow them on the job card or the Activity page.
+- **Configuration**: every preference lives only in the browser you are using
+  (localStorage; wallpaper in IndexedDB, max. 12 MB) — never on the server.
+  Export produces JSON you can move to another browser; Import validates the
+  file and shows a summary before applying anything.
+
+## Server configuration
+
+| Flag | Default | Description |
 | --- | --- | --- |
-| `--host` | `127.0.0.1` | Interface bind. Selain localhost wajib `--token`. |
-| `--port` | `8099` | Port HTTP. |
-| `--token` | — | Token akses (header `X-Node-Token`, cookie `poketto_token`, atau query `?token=`). Wajib bila host bukan localhost. |
+| `--host` | `127.0.0.1` | Bind interface. Anything beyond localhost requires `--token`. |
+| `--port` | `8099` | HTTP port. |
+| `--token` | — | Access token (header `X-Node-Token`, cookie `poketto_token`, or `?token=` query). Required for non-localhost hosts. |
 
-Environment variable `PREFIX` (dipakai Termux untuk lokasi `pkg`/`sv`) dihormati
-bila diset; selain itu setup.sh membaca `HOST`, `PORT`, `TOKEN`.
+`PREFIX` (where Termux keeps `pkg`/`sv`) is honored when set. Otherwise
+setup.sh reads `HOST`, `PORT`, and `TOKEN` from the environment.
 
-Fitur opsional per halaman: **Services** butuh runit (`sv status`, Termux:
-paket `termux-services`); **Store** butuh `pkg`/`apt-cache` (bawaan Termux).
-Di luar Termux/Linux keduanya degradasi dengan anggun — halaman lain tetap jalan.
+Optional per-page requirements: **Services** needs runit (`sv status`; on
+Termux, the `termux-services` package); **Store** needs `pkg`/`apt-cache`
+(bundled with Termux). Elsewhere both degrade gracefully — the rest of the
+dashboard still works.
 
-## Keamanan
+## Security
 
-- Default bind `127.0.0.1`; bind ke LAN/internet ditolak tanpa `--token`.
-- Console adalah fitur sensitif: websocket hanya upgrade untuk Origin yang
-  sama dengan Host, dibatasi 6 sesi bersamaan, dan shell-nya adalah shell
-  login user yang menjalankan server.
-- API (`/api/*`) menolak request tak terautentikasi bila token diset.
-- Wallpaper dan preferensi tidak pernah dikirim ke server.
+- Binds to `127.0.0.1` by default; binding to a LAN or the internet is refused
+  without `--token`.
+- The console is sensitive: the websocket only upgrades for an Origin matching
+  the Host, it is capped at 6 concurrent sessions, and each shell is the login
+  shell of the user running the server.
+- The API (`/api/*`) rejects unauthenticated requests when a token is set.
+- Wallpaper and preferences are never sent to the server.
 
-Perlakukan token seperti password: panjang, acak, dan jangan dibagikan.
+Treat the token like a password: long, random, and never shared.
 
-## Arsitektur
+## Architecture
 
 ```
-Browser ──HTTP──▶ node.py (ThreadingHTTPServer, stdlib)
-   │                ├─ Collector: sampel /proc + sysfs tiap 2 s (180 titik)
-   │                ├─ Store: job `pkg install/remove` di thread terpisah
+Browser ──HTTP──▶ node.py (ThreadingHTTPServer, stdlib only)
+   │                ├─ Collector: samples /proc + sysfs every 2 s (180 points)
+   │                ├─ Store: `pkg install/remove` jobs on background threads
    │                └─ /console/ws: pty + login shell per tab (websocket)
-   └── web/  statis tanpa build: index.html, app.css, app.js, charts.js
+   └── web/  static, no build: index.html, app.css, app.js, charts.js
 ```
 
-- `node.py` — seluruh backend: API JSON, penyajian file statis, store,
-  dan console websocket (pty) dalam satu file Python stdlib.
-- `web/index.html` — struktur keenam halaman + dialog import.
-- `web/app.js` — routing hash (`#/overview` … `#/console`), polling API,
-  pengaturan, dan pengelola tab console.
-- `web/charts.js` — grafik SVG tanpa dependensi (line/bars/rings), warna dari
-  CSS variable tema.
-- `web/app.css` — token desain Material 3 monokrom; aksen warna hanya menimpa
-  kontrol, tidak pernah data.
-- `web/vendor/` — xterm.js dan Font Awesome yang di-vendor agar tidak perlu
-  CDN (file lengkap beserta lisensinya).
+- `node.py` — the whole backend in one stdlib Python file: JSON API, static
+  file serving, package store, and the console websocket (pty).
+- `web/index.html` — structure of all seven views plus the import dialog.
+- `web/app.js` — hash routing (`#/overview` … `#/console`), API polling,
+  settings, and the console tab manager.
+- `web/charts.js` — dependency-free SVG charts (line/bars/rings), colored via
+  theme CSS variables.
+- `web/app.css` — monochrome Material 3 design tokens; the accent color only
+  ever tints controls, never data.
+- `web/vendor/` — xterm.js and Font Awesome vendored in, so nothing needs a
+  CDN (complete files including their licenses).
 
-Grafik selalu mulai pendek setelah server restart dan terisi penuh setelah
-±6 menit (180 sampel × 2 detik). Ini memang perilaku sebenarnya, bukan bug.
+Charts always start short after a restart and fill up over about 6 minutes
+(180 samples × 2 s). That is the real behavior, not a bug.
 
-## Struktur repo
+## Repository structure
 
 ```
 pokettonode/
-├── node.py            # server (Python stdlib saja)
-├── setup.sh           # installer + launcher idempoten
+├── node.py            # server (Python standard library only)
+├── setup.sh           # idempotent installer + launcher
 ├── README.md
-├── LICENSE            # MIT (komponen vendor: lisensi masing-masing)
-├── docs/screenshots/  # screenshot untuk README
+├── LICENSE            # MIT (vendored components keep their own licenses)
+├── docs/screenshots/  # screenshots used in this README
 └── web/
     ├── index.html
     ├── app.js
     ├── app.css
     ├── charts.js
-    ├── fonts/         # Roboto variable (woff2)
+    ├── fonts/         # Roboto variable fonts (woff2)
     └── vendor/        # xterm.js, Font Awesome
 ```
 
 ## Troubleshooting
 
-- **`Address already in use`** — ada instance lama. `./setup.sh --stop` lalu
-  `./setup.sh` lagi, atau `kill $(cat server.pid)`.
-- **Halaman kosong / "device unreachable"** — server belum jalan atau beda
-  port. Cek `cat server.log`.
-- **Console: "connection lost"** — sesi ditolak (melebihi 6 sesi, token
-  salah, atau dibuka dari origin lain). Tutup tab lain lalu coba lagi.
-- **CPU/grafik terlihat kosong di awal** — normal; historis terisi setelah
-  ±6 menit. Beberapa metrik memang diblok Android 14 untuk app biasa
-  (`/proc/stat`, `/proc/loadavg`, daftar port) sehingga selalu kosong.
-- **Dari laptop tidak bisa membuka** — server hanya bind localhost. Pakai
-  tunnel SSH (lihat Quick start) atau `HOST=0.0.0.0` + `TOKEN=...`.
+- **`Address already in use`** — an old instance is still running.
+  `./setup.sh --stop`, then `./setup.sh` again, or `kill $(cat server.pid)`.
+- **Blank page / "device unreachable"** — the server is not running or it is on
+  a different port. Check `cat server.log`.
+- **Console: "connection lost"** — the session was refused (more than 6
+  sessions, wrong token, or a foreign origin). Close other tabs and retry.
+- **CPU/charts look empty at first** — normal; history fills over ~6 minutes.
+  Some metrics are always empty because Android 14 blocks them for regular
+  apps (`/proc/stat`, `/proc/loadavg`, listening-port lists).
+- **Cannot open it from a laptop** — the server binds to localhost only. Use
+  the SSH tunnel (see Quick start) or `HOST=0.0.0.0` + `TOKEN=...`.
 
-## Lisensi dan kredit
+## License and credits
 
-Kode PokettoNode berlisensi **MIT** — lihat [LICENSE](LICENSE).
+PokettoNode's own code is released under the **MIT License** — see
+[LICENSE](LICENSE).
 
-Komponen vendor (tetap tunduk pada lisensi masing-masing):
+Vendored components (each under its own license):
 
 - [xterm.js](https://github.com/xtermjs/xterm.js) — MIT (`web/vendor/xterm/LICENSE`)
-- [Font Awesome Free 6.7.2](https://fontawesome.com) — ikon CC BY 4.0, font SIL OFL 1.1
+- [Font Awesome Free 6.7.2](https://fontawesome.com) — icons CC BY 4.0, fonts SIL OFL 1.1
 - [Roboto & Roboto Mono](https://fonts.google.com) — Apache License 2.0
