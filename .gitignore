@@ -3,3 +3,4 @@ __pycache__/
 server.log
 server.pid
 .taste-skill/
+.token

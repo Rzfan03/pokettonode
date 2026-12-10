@@ -1182,10 +1182,16 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8099)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--token", default=None, help="required when binding beyond localhost")
+    parser.add_argument("--tls-cert", default=None, help="TLS certificate PEM (needs --tls-key)")
+    parser.add_argument("--tls-key", default=None, help="TLS private key PEM (needs --tls-cert)")
     args = parser.parse_args()
 
     if args.host not in {"127.0.0.1", "localhost", "::1"} and not args.token:
         parser.error("refusing to bind beyond localhost without --token")
+    if bool(args.tls_cert) != bool(args.tls_key):
+        parser.error("--tls-cert and --tls-key must be given together")
+    if args.tls_cert and not (os.path.isfile(args.tls_cert) and os.path.isfile(args.tls_key)):
+        parser.error("TLS certificate/key file not found")
 
     os.makedirs(STATE_DIR, exist_ok=True)
     global COLLECTOR
@@ -1194,7 +1200,12 @@ def main() -> None:
 
     Handler.token = args.token
     server = ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f"pokettonode on http://{args.host}:{args.port}", flush=True)
+    if args.tls_cert:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(args.tls_cert, args.tls_key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    scheme = "https" if args.tls_cert else "http"
+    print(f"pokettonode on {scheme}://{args.host}:{args.port}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

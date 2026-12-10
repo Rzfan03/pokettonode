@@ -7,6 +7,8 @@
 #   ./setup.sh --stop                           # stop the running server
 #   ./setup.sh --boot                           # Termux:Boot auto-start on boot (bakes HOST/PORT/TOKEN)
 #   ./setup.sh --unboot                         # remove the boot script
+#   ./setup.sh --https                          # serve HTTPS with a self-signed cert (auto-generated)
+#   ./setup.sh --online                         # LAN-ready: 0.0.0.0 + generated token (.token) + HTTPS
 set -eu
 
 cd "$(dirname "$0")"
@@ -17,11 +19,16 @@ PID_FILE="server.pid"
 LOG_FILE="server.log"
 START=1
 BOOT=0
+HTTPS=0
+ONLINE=0
+TLS_ARGS=""
 
 for arg in "$@"; do
   case "$arg" in
     --no-start) START=0 ;;
     --boot) BOOT=1 ;;
+    --https) HTTPS=1 ;;
+    --online) ONLINE=1 ;;
     --unboot)
       boot_file="$HOME/.termux/boot/pokettonode"
       if [ -f "$boot_file" ]; then
@@ -42,7 +49,7 @@ for arg in "$@"; do
       exit 0
       ;;
     --help|-h)
-      sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -85,16 +92,70 @@ if command -v pkg >/dev/null 2>&1; then
   done
 fi
 
+# --- online mode: LAN bind + saved token + HTTPS -------------------------------
+if [ "$ONLINE" = 1 ]; then
+  HTTPS=1
+  case "$HOST" in
+    127.0.0.1|localhost|::1) HOST=0.0.0.0 ;;
+  esac
+  if [ -z "$TOKEN" ]; then
+    if [ -f .token ]; then
+      TOKEN="$(cat .token)"
+      echo "online: using token from .token"
+    else
+      TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+      printf %s "$TOKEN" > .token
+      chmod 600 .token
+      echo "online: generated token (also saved in .token, mode 600):"
+      echo "  $TOKEN"
+    fi
+  fi
+fi
+
+if [ "$HTTPS" = 1 ]; then
+  TLS_DIR="$HOME/.local/state/pokettonode/tls"
+  TLS_CERT="$TLS_DIR/cert.pem"
+  TLS_KEY="$TLS_DIR/key.pem"
+  if ! command -v openssl >/dev/null 2>&1; then
+    echo "https: openssl not found, installing..."
+    if command -v pkg >/dev/null 2>&1; then
+      pkg install -y openssl-tool >/dev/null 2>&1 || pkg install -y openssl >/dev/null 2>&1 || true
+    elif command -v apt-get >/dev/null 2>&1; then
+      apt-get install -y -qq openssl >/dev/null 2>&1 || true
+    fi
+  fi
+  command -v openssl >/dev/null 2>&1 || die "openssl is required for HTTPS; install it or use an SSH tunnel instead"
+  if [ ! -f "$TLS_CERT" ] || [ ! -f "$TLS_KEY" ]; then
+    mkdir -p "$TLS_DIR"
+    chmod 700 "$TLS_DIR"
+    SAN="IP:127.0.0.1,DNS:localhost"
+    case "$HOST" in
+      *[!0-9.]*) ;;
+      *) SAN="$SAN,IP:$HOST" ;;
+    esac
+    openssl req -x509 -newkey rsa:2048 -nodes -days 825 \
+      -keyout "$TLS_KEY" -out "$TLS_CERT" \
+      -subj "/CN=pokettonode" -addext "subjectAltName=$SAN" 2>/dev/null \
+      || die "openssl failed to generate a certificate"
+    chmod 600 "$TLS_KEY"
+    echo "https: self-signed certificate generated in $TLS_DIR"
+  fi
+  TLS_ARGS="--tls-cert $TLS_CERT --tls-key $TLS_KEY"
+fi
+
 # --- Termux:Boot auto-start ---------------------------------------------------
 if [ "$BOOT" = 1 ]; then
   if command -v pkg >/dev/null 2>&1 || [ -d "${PREFIX:-/nonexistent}/bin" ]; then
     mkdir -p "$HOME/.termux/boot"
     BOOT_HOST="$HOST" BOOT_PORT="$PORT" BOOT_TOKEN="$TOKEN" BOOT_DIR="$PWD" \
     BOOT_PY="$(command -v python3)" BOOT_BASH="$(command -v bash || echo /data/data/com.termux/files/usr/bin/bash)" \
+    BOOT_TLS_CERT="${TLS_CERT:-}" BOOT_TLS_KEY="${TLS_KEY:-}" \
     BOOT_OUT="$HOME/.termux/boot/pokettonode" python3 -c '
 import os, shlex
 e = os.environ
 args = "--host " + shlex.quote(e["BOOT_HOST"]) + " --port " + shlex.quote(e["BOOT_PORT"])
+if e["BOOT_TLS_CERT"] and e["BOOT_TLS_KEY"]:
+    args += " --tls-cert " + shlex.quote(e["BOOT_TLS_CERT"]) + " --tls-key " + shlex.quote(e["BOOT_TLS_KEY"])
 if e["BOOT_TOKEN"]:
     args += " --token " + shlex.quote(e["BOOT_TOKEN"])
 lines = [
@@ -134,9 +195,9 @@ fi
 
 # --- start -------------------------------------------------------------------
 if [ -n "$TOKEN" ]; then
-  setsid python3 node.py --host "$HOST" --port "$PORT" --token "$TOKEN" >"$LOG_FILE" 2>&1 < /dev/null &
+  setsid python3 node.py --host "$HOST" --port "$PORT" $TLS_ARGS --token "$TOKEN" >"$LOG_FILE" 2>&1 < /dev/null &
 else
-  setsid python3 node.py --host "$HOST" --port "$PORT" >"$LOG_FILE" 2>&1 < /dev/null &
+  setsid python3 node.py --host "$HOST" --port "$PORT" $TLS_ARGS >"$LOG_FILE" 2>&1 < /dev/null &
 fi
 echo $! > "$PID_FILE"
 sleep 1
@@ -145,22 +206,22 @@ sleep 1
 # systems lack setsid in PATH; if the pid died, fall back to nohup.
 if ! kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
   if [ -n "$TOKEN" ]; then
-    nohup python3 node.py --host "$HOST" --port "$PORT" --token "$TOKEN" >"$LOG_FILE" 2>&1 < /dev/null &
+    nohup python3 node.py --host "$HOST" --port "$PORT" $TLS_ARGS --token "$TOKEN" >"$LOG_FILE" 2>&1 < /dev/null &
   else
-    nohup python3 node.py --host "$HOST" --port "$PORT" >"$LOG_FILE" 2>&1 < /dev/null &
+    nohup python3 node.py --host "$HOST" --port "$PORT" $TLS_ARGS >"$LOG_FILE" 2>&1 < /dev/null &
   fi
   echo $! > "$PID_FILE"
   sleep 1
 fi
 
-URL="http://$HOST:$PORT"
-[ -n "$TOKEN" ] && URL="$URL/?token=$TOKEN"
+if [ "$HTTPS" = 1 ]; then URL="https://$HOST:$PORT"; else URL="http://$HOST:$PORT"; fi
 attempt=0
 while [ $attempt -lt 10 ]; do
   if URL_CHECK="$URL" python3 -c '
-import os, sys, urllib.request
+import os, ssl, sys, urllib.request
+ctx = ssl._create_unverified_context()
 try:
-    sys.exit(0 if urllib.request.urlopen(os.environ["URL_CHECK"], timeout=2).status == 200 else 1)
+    sys.exit(0 if urllib.request.urlopen(os.environ["URL_CHECK"], timeout=2, context=ctx).status == 200 else 1)
 except Exception:
     sys.exit(1)
 ' 2>/dev/null; then
@@ -174,6 +235,9 @@ kill -0 "$(cat "$PID_FILE")" 2>/dev/null || die "server exited during startup; s
 echo ""
 echo "pokettonode is running (pid $(cat "$PID_FILE"))"
 echo "  open:  $URL"
+[ -n "$TOKEN" ] && echo "  sign in:  enter your token on the login page"
+[ "$ONLINE" = 1 ] && echo "  warning:  online mode exposes a login shell to your network. Prefer a VPN or tunnel for permanent access (see README - Security)."
+[ "$HTTPS" = 1 ] && echo "  note:     self-signed certificate - your browser will warn once; that is expected."
 echo "  log:   $LOG_FILE"
 echo "  stop:  kill \"\$(cat $PID_FILE)\"   or   ./setup.sh --stop"
 case "$HOST" in
